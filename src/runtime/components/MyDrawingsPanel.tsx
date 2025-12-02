@@ -8031,7 +8031,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
   .my-drawings-panel .border-bottom,
   .my-drawings-panel > div,
   .my-drawings-panel > div > div {
-      background-color: #fff !important;
+      background-color: #444444 !important;
   }
 
   .my-drawings-panel .drawing-list-container {
@@ -8186,7 +8186,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
   /* Selected item styling */
   .drawing-item.selected-drawing {
-      background-color: #f0f7ff !important;
+      background-color: #606060 !important;
       border-color: #3b82f6 !important;
       border-width: 2px !important;
       border-style: solid !important;
@@ -8215,6 +8215,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      color: #fff !important;
   }
 
   /* ======= IMPROVED BUTTON STYLING ======= */
@@ -8494,7 +8495,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     flex-direction: column !important;
     padding: 8px 8px !important;
     border-bottom: 1px solid #e0e0e0 !important;
-    background-color: #fff !important;
+    background-color: #444444 !important;
     gap: 6px !important;
     margin-bottom: 8px !important;
 }
@@ -8867,7 +8868,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
                 <div
                     className="confirmation-dialog"
                     style={{
-                        backgroundColor: 'white',
+                        backgroundColor: '#444444',
                         padding: '20px',
                         borderRadius: '4px',
                         width: '80%',

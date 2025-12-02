@@ -56,7 +56,7 @@
     flex-shrink: 0;
     display: flex;
     border-bottom: 2px solid #ccc;
-    background: #fff;
+    background: #444444;
     z-index: 10;
     position: relative;
     margin: 0; /* no extra spacing */
@@ -68,9 +68,9 @@
     text-align: center;
     cursor: pointer;
     font-weight: 500;
-    color: #003a55;
+    color: #fff;
     border-bottom: 2px solid transparent;
-    background: #f8f9fa;
+    background: #444444;
     transition: all 0.2s ease;
 }
 
@@ -79,10 +79,10 @@
     }
 
     .tab-button.active {
-        background: #fff;
-        border-bottom: 2px solid #003a55;
+        background: #444444;
+        border-bottom: 2px solid #fff;
         font-weight: 600;
-        color: #003a55;
+        color: #fff;
     }
 
 /* Scrollable content */
@@ -121,6 +121,7 @@
 .my-drawings-tab-container {
     padding: 16px;
     min-height: min-content;
+    background-color: #444444;
 }
 
 .mode-message {
@@ -129,12 +130,12 @@
 
     .mode-message h5 {
         margin: 0.5rem 0 0.25rem 0;
-        color: #003a55;
+        color: #0C91F0;
     }
 
     .mode-message h6 {
         margin: 0;
-        color: #666;
+        color: #fff;
         font-weight: normal;
     }
 
@@ -143,7 +144,7 @@
 }
 
 /* ========================================================================== */
-/* MAIN CHECKBOX STACKS — NO VERTICAL SPACING                                 */
+/* MAIN CHECKBOX STACKS ï¿½ NO VERTICAL SPACING                                 */
 /* ========================================================================== */
 
 /* Parent stack that holds: Measure, Snapping, Buffer */
@@ -160,14 +161,14 @@
     gap: 0; /* absolutely no space between these two as well */
 }
 
-    /* Make sure panels themselves don’t create margins */
+    /* Make sure panels themselves donï¿½t create margins */
     .main-checkbox-stack .jimu-collapsable-panel,
     .measure-toggle-stack .jimu-collapsable-panel {
         margin: 0 !important;
     }
 
 /* ========================================================================== */
-/* COLLAPSIBLE SECTIONS — RESET ALL EXTRA SPACING                             */
+/* COLLAPSIBLE SECTIONS ï¿½ RESET ALL EXTRA SPACING                             */
 /* ========================================================================== */
 
 /* Each wrapper around a collapsible panel */
@@ -243,7 +244,7 @@
         padding-bottom: 0 !important; /* ensure bodies don't extend spacing */
     }
 
-/* Arrow controls — keep tight */
+/* Arrow controls ï¿½ keep tight */
 .arrow-controls {
     padding: 0;
     background: transparent;
@@ -283,6 +284,7 @@
     .draw-panel-content,
     .my-drawings-tab-container {
         padding: 8px;
+        background-color: #444444;
     }
 
     .collapsible-section .jimu-collapsable-panel > .header {
@@ -317,6 +319,7 @@
     .draw-panel-content,
     .my-drawings-tab-container {
         padding: 6px;
+        background-color: #444444;
     }
 
     .tab-button {
