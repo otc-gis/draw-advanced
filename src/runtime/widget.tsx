@@ -2963,26 +2963,52 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	if (evt.key === 'Enter') {
 		evt.preventDefault();
 
-		// 1. Close the text popper
+		// 1. Clear selection overlays (orange rectangle) from all graphics
+		try {
+			if (this.drawLayer) {
+				this.drawLayer.graphics.toArray().forEach((g: any) => {
+					if (g && g._selectionOverlay) {
+						try {
+							if (g._selectionOverlay.layer === this.drawLayer) {
+								this.drawLayer.remove(g._selectionOverlay);
+							}
+						} catch { }
+						g._selectionOverlay = null;
+					}
+				});
+			}
+		} catch (e) {
+			console.warn('Error clearing selection overlays:', e);
+		}
+
+		// 2. Close the text popper and clear selection state
 		this.setState({
 			textPreviewisOpen: false,
 			selectedGraphicIndex: null,
 			selectedGraphics: new Set()
 		});
 
-		// 2. Clear selection overlays
-		this.clearSelectionOverlaysInDrawLayer();
-
-		// 3. Exit the drawText tool
-		this.setDrawToolBtnState('');
-
-		// 4. Cancel any active sketch operation
+		// 3. Cancel any active sketch update operation
 		try {
 			if (this.sketchViewModel) {
 				this.sketchViewModel.cancel();
 			}
 		} catch (error) {
 			console.warn('Error canceling sketch operation:', error);
+		}
+
+		// 4. Start a new text placement (keep text tool active for continuous placement)
+		try {
+			if (this.sketchViewModel && this.state.textBtnActive) {
+				// Small delay to ensure cancel completes before starting new creation
+				setTimeout(() => {
+					if (this.sketchViewModel && this.state.textBtnActive) {
+						this.sketchViewModel.create('point');
+					}
+				}, 50);
+			}
+		} catch (error) {
+			console.warn('Error starting new text placement:', error);
 		}
 	}
   }
