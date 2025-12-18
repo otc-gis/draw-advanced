@@ -1080,7 +1080,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			currentSymbolType: null,
 			currentTextSymbol: new TextSymbol({
 				verticalAlignment: 'middle',
-				font: { family: 'Avenir Next LT Pro' },
+				font: { family: 'Arial' },
 				text: 'Text'
 			}),
 			undoBtnActive: false,
