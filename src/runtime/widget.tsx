@@ -2343,6 +2343,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						// Auto-select the text graphic
 						if (idx >= 0) {
 							this.handleDrawingSelect(g, idx);
+							// Open the text popper automatically
+							this.setState({ textPreviewisOpen: true });
 						}
 					} catch (e) {
 						console.warn('Error auto-selecting text:', e);
@@ -2954,6 +2956,35 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	  currentTextSymbol: ts,
 	  textHasChanged: true
 	}, ()=>{this.updateSelectedTextGras()});
+  }
+
+  handleTextPopperEnterKey = (evt) => {
+	// Check if Enter key was pressed
+	if (evt.key === 'Enter') {
+		evt.preventDefault();
+
+		// 1. Close the text popper
+		this.setState({
+			textPreviewisOpen: false,
+			selectedGraphicIndex: null,
+			selectedGraphics: new Set()
+		});
+
+		// 2. Clear selection overlays
+		this.clearSelectionOverlaysInDrawLayer();
+
+		// 3. Exit the drawText tool
+		this.setDrawToolBtnState('');
+
+		// 4. Cancel any active sketch operation
+		try {
+			if (this.sketchViewModel) {
+				this.sketchViewModel.cancel();
+			}
+		} catch (error) {
+			console.warn('Error canceling sketch operation:', error);
+		}
+	}
   }
 
   fontSizeOnChange = (size) => {
@@ -3941,6 +3972,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 									size='sm'
 									title={this.nls('drawText')}
 									onChange={e => this.TextOnChange(e)}
+									onKeyDown={e => this.handleTextPopperEnterKey(e)}
 									placeholder='Your Text Here'
 									value={this.state.textHasChanged ? this.state.textSymPreviewText : ''}
 									style={{ fontFamily: this.state.currentTextSymbol.font.family }}
