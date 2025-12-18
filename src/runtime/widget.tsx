@@ -2326,6 +2326,30 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				}
 			}
 
+			// ---- 4.5) Auto-select text after placement ----
+			if (this.state.currentTool === 'text' && g.geometry?.type === 'point') {
+				// Use setTimeout to ensure the graphic is fully added to the layer first
+				setTimeout(() => {
+					try {
+						// Get the index of this graphic for selection
+						const mainDrawings = this.drawLayer.graphics.toArray().filter(gg =>
+							!gg.attributes?.isBuffer &&
+							!gg.attributes?.isMeasurementLabel &&
+							gg.attributes?.isDrawing === true &&
+							gg.attributes?.hideFromList !== true
+						);
+						const idx = mainDrawings.indexOf(g);
+
+						// Auto-select the text graphic
+						if (idx >= 0) {
+							this.handleDrawingSelect(g, idx);
+						}
+					} catch (e) {
+						console.warn('Error auto-selecting text:', e);
+					}
+				}, 150);
+			}
+
 			// ---- 5) Update name using only real drawings (excludes buffers/labels) ----
 			try {
 				const mainDrawings = this.drawLayer.graphics.toArray().filter(gg =>
@@ -2593,13 +2617,29 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						}
 					}
 				}
-			} else if (evt.state === 'complete') {
-				// When editing is complete, reset states
+			} else if (evt.state === 'complete' || evt.state === 'cancel') {
+				// When editing is complete or cancelled, reset states and clear selection overlays
 				this.setState({
 					graphics: null,
 					clearBtnTitle: this.nls('drawClear'),
 					rotationMode: false
 				});
+
+				// Clear all selection overlays (orange boxes)
+				try {
+					if (this.drawLayer) {
+						this.drawLayer.graphics.toArray().forEach((g: any) => {
+							if (g._selectionOverlay) {
+								try {
+									this.drawLayer.remove(g._selectionOverlay);
+								} catch { }
+								g._selectionOverlay = null;
+							}
+						});
+					}
+				} catch (e) {
+					console.warn('Error clearing selection overlays on update complete/cancel:', e);
+				}
 
 				// ADDITION: Ensure arrows are preserved after editing completion
 				if (evt.graphics && evt.graphics.length > 0) {
