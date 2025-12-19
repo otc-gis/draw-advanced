@@ -285,7 +285,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		this.setState({
 			activeTab: nextTab,
-			measurementCheckboxOn: false,
+			measurementCheckboxOn: true,
 			// Clear all drawing tool states
 			pointBtnActive: false,
 			lineBtnActive: false,
@@ -1089,8 +1089,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			drawGLLengthcheck: false,
 			currentTool: '',
 			clearBtnTitle: this.nls('drawClear'),
-			canUndo: false,
-			canRedo: false,
+			canUndo: true,
+			canRedo: true,
 			showTextPreview: false,
 			textSymPreviewText: 'Text',
 			fontColor: 'rgba(0,0,0,1)',
@@ -1134,7 +1134,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			arrowEnabled: false,
 			arrowPosition: 'end',
 			arrowSize: 24,
-			measurementCheckboxOn: false
+			measurementCheckboxOn: true
 		};
 		this.creationMode = this.props.config.creationMode || DrawMode.SINGLE;
 	}

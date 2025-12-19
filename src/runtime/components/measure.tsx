@@ -100,7 +100,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	const settingsRef = useRef({
 		distanceUnit: null,
 		areaUnit: null,
-		segmentsOn: false,
+		segmentsOn: true,
 		lengthOn: true,
 		areaOn: true,
 		perimeterOn: true,
@@ -163,7 +163,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	const [areaUnit, setAreaUnit] = useState(areaUnits[props.config.defaultArea] || areaUnits[0])
 	const [availableDistanceUnits, setAvailableDistanceUnits] = useState(distanceUnits)
 	const [availableAreaUnits, setAvailableAreaUnits] = useState(areaUnits)
-	const [measureEnabled, setMeasureEnabledState] = useState(false)
+	const [measureEnabled, setMeasureEnabledState] = useState(true)
 
 	const setMeasureEnabled = (value: boolean) => {
 		//console.log('🔧 setMeasureEnabled called:', value, 'Stack trace:', new Error().stack);
@@ -179,7 +179,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	const [areaOn, setAreaOn] = useState(true)
 	const [perimeterOn, setPerimeterOn] = useState(true)
 	const [radiusOn, setRadiusOn] = useState(true)
-	const [segmentsOn, setSegmentsOn] = useState(false)
+	const [segmentsOn, setSegmentsOn] = useState(true)
 	const [rotateSegments, setRotateSegments] = useState(true)
 	const [currentGraphic, setCurrentGraphic] = useState(null)
 	const [toolType, setToolType] = useState(currentTool)
