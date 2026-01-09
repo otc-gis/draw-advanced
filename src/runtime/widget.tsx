@@ -3266,6 +3266,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			toolBtn = '';
 		}
 
+		// FIX: Clear selection overlays when exiting ANY drawing tool mode
+		if (wasInDrawingMode && !willBeInDrawingMode) {
+			this.clearSelectionOverlaysInDrawLayer();
+		}
+
+		// Keep the existing text tool specific cleanup (optional, as the above covers it)
+		if (isTogglingOff && this.state.textBtnActive) {
+			this.clearSelectionOverlaysInDrawLayer();
+		}		
+
 		// Initialize button state - all tools off by default
 		let cState: Partial<States> = {
 			pointBtnActive: false,
@@ -3283,6 +3293,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// Always cancel any existing operations first
 			if (this.sketchViewModel) {
 				this.sketchViewModel.cancel();
+			}
+
+			// When exiting text tool, clear all selection overlays (orange boxes)
+			if (isTogglingOff && this.state.textBtnActive) {
+				this.clearSelectionOverlaysInDrawLayer();
 			}
 
 			switch (toolBtn) {
