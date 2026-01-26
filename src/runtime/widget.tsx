@@ -36,10 +36,12 @@ import { Tabs, Tab } from 'jimu-ui';
 import SimpleLineSymbol from 'esri/symbols/SimpleLineSymbol';
 import SimpleFillSymbol from 'esri/symbols/SimpleFillSymbol';
 import SimpleMarkerSymbol from 'esri/symbols/SimpleMarkerSymbol';
+import Polyline from 'esri/geometry/Polyline';
 
 const pinIcon = require('./assets/pin.svg');
 const curveIcon = require('./assets/curve.svg');
 const lineIcon = require('./assets/polygonal.svg');
+const segmentIcon = require('./assets/line.svg');
 const rectIcon = require('./assets/rectangle.svg');
 const polyIcon = require('./assets/polygon.svg');
 const freePolyIcon = require('./assets/irregular.svg');
@@ -58,6 +60,7 @@ interface States {
 	graphics?: any[];
 	pointBtnActive: boolean;
 	lineBtnActive: boolean;
+	segmentBtnActive: boolean;
 	flineBtnActive: boolean;
 	rectBtnActive: boolean;
 	polygonBtnActive: boolean;
@@ -73,7 +76,7 @@ interface States {
 	currentSymbolType: JimuSymbolType;
 	currentTextSymbol: TextSymbol;
 	drawGLLengthcheck: boolean;
-	currentTool: 'point' | 'polyline' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '';
+	currentTool: 'point' | 'polyline' | 'segment' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '';
 	clearBtnTitle: string;
 	canUndo: boolean;
 	canRedo: boolean;
@@ -120,6 +123,8 @@ interface States {
 	arrowPosition: 'start' | 'end' | 'both';
 	arrowSize: number;
 	measurementCheckboxOn: boolean;
+	segmentDragStart: __esri.Point | null;
+	segmentPreviewGraphic: __esri.Graphic | null;
 }
 interface ScrollIndicatorProps {
 	children: React.ReactNode;
@@ -257,6 +262,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	private _measurementWasEnabled: boolean = false;
 	private _measurementUpdateTimeout: any = null;
 	private _activeMeasurementUpdateTimeout: any = null;
+	private _segmentPointerDownHandle: __esri.Handle = null;
+	private _segmentPointerMoveHandle: __esri.Handle = null;
+	private _segmentPointerUpHandle: __esri.Handle = null;
+	private _segmentDragHandle: __esri.Handle = null;
 	private _positionWatchers: { [key: string]: __esri.WatchHandle } = {};
 	private handleTabChange = (nextTab: 'draw' | 'mydrawings') => {
 		if (nextTab === 'mydrawings') {
@@ -289,6 +298,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// Clear all drawing tool states
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -1069,6 +1079,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			graphics: [],
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -1134,7 +1145,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			arrowEnabled: false,
 			arrowPosition: 'end',
 			arrowSize: 24,
-			measurementCheckboxOn: true
+			measurementCheckboxOn: true,
+			segmentDragStart: null,
+			segmentPreviewGraphic: null
 		};
 		this.creationMode = this.props.config.creationMode || DrawMode.SINGLE;
 	}
@@ -1148,7 +1161,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		this.drawLayer = new GraphicsLayer({
 			id: 'DrawGL',
 			listMode: this.props.config.listMode ? 'show' : 'hide',
-			title: this.props.config.title
+			title: this.props.config.title,
+			visible: true
 		});
 
 		// Initialize drawing map for graphic tracking
@@ -1263,13 +1277,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				if (!isWidgetControlled) {
 					// For uncontrolled widgets, restore popups when not in drawing mode
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
 					// Check if drawing state changed from active to inactive
 					const wasDrawingActive = prevState.pointBtnActive || prevState.lineBtnActive ||
-						prevState.flineBtnActive || prevState.rectBtnActive ||
+						prevState.segmentBtnActive || prevState.flineBtnActive || prevState.rectBtnActive ||
 						prevState.polygonBtnActive || prevState.fpolygonBtnActive ||
 						prevState.circleBtnActive || prevState.textBtnActive;
 
@@ -1329,6 +1343,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}
 
 	componentWillUnmount() {
+		// Clean up segment drag handlers
+		this.cleanupSegmentDragHandlers();
+
 		// Clean up measurement update timeouts
 		if (this._measurementUpdateTimeout) {
 			clearTimeout(this._measurementUpdateTimeout);
@@ -1473,7 +1490,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 			// Only disable popups immediately if widget is controlled and opened, or if a drawing tool is active
 			const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-				this.state.flineBtnActive || this.state.rectBtnActive ||
+				this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 				this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 				this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1519,10 +1536,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				const dLayer: GraphicsLayer = map.findLayerById('DrawGL') as GraphicsLayer;
 				if (dLayer) {
 					this.drawLayer = dLayer;
+					// Ensure layer is visible
+					this.drawLayer.visible = true;
 					if (this.drawLayer.graphics.length > 0) this.setState({ drawGLLengthcheck: true });
 				} else {
 					map.add(this.drawLayer);
 				}
+			}
+
+			// Always ensure draw layer is visible
+			if (this.drawLayer) {
+				this.drawLayer.visible = true;
 			}
 
 			this.drawLayer.graphics.watch('length', (len) => {
@@ -1666,7 +1690,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 					// Check if drawing tools are active - if so, skip measurement handling
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1711,7 +1735,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 					// Check drawing state first to avoid conflicts
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1899,7 +1923,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				if (this.sketchViewModel && this.sketchViewModel.view) {
 					// Check if drawing tools are active before enabling
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -2749,6 +2773,179 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		}
 	}
 
+	// ---- Segment Tool: Click-and-Drag Line Segment ----
+	setupSegmentDragHandlers = () => {
+		const view = this.sketchViewModel?.view;
+		if (!view) return;
+
+		// Clean up any existing handlers first
+		this.cleanupSegmentDragHandlers();
+
+		// Intercept drag events to prevent map panning while segment tool is active
+		this._segmentDragHandle = view.on('drag', (evt) => {
+			if (this.state.currentTool === 'segment') {
+				evt.stopPropagation();
+			}
+		});
+
+		// Pointer down: start the line segment
+		this._segmentPointerDownHandle = view.on('pointer-down', (evt) => {
+			if (this.state.currentTool !== 'segment') return;
+
+			// Stop the event from triggering map pan
+			evt.stopPropagation();
+
+			// Convert screen point to map point
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			this.setState({ segmentDragStart: mapPoint });
+		});
+
+		// Pointer move: update preview line while dragging
+		this._segmentPointerMoveHandle = view.on('pointer-move', (evt) => {
+			if (this.state.currentTool !== 'segment' || !this.state.segmentDragStart) return;
+
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			// Remove old preview graphic
+			if (this.state.segmentPreviewGraphic) {
+				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+			}
+
+			// Create preview line
+			const polyline = new Polyline({
+				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
+				[mapPoint.x, mapPoint.y]]],
+				spatialReference: view.spatialReference
+			});
+
+			const previewSymbol = (this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol).clone();
+			// Make preview slightly transparent
+			if (previewSymbol.color) {
+				previewSymbol.color.a = 0.6;
+			}
+
+			const previewGraphic = new Graphic({
+				geometry: polyline,
+				symbol: previewSymbol,
+				attributes: { isPreview: true, hideFromList: true }
+			});
+
+			this.drawLayer.add(previewGraphic);
+			this.setState({ segmentPreviewGraphic: previewGraphic });
+		});
+
+		// Pointer up: finalize the line segment
+		this._segmentPointerUpHandle = view.on('pointer-up', async (evt) => {
+			if (this.state.currentTool !== 'segment' || !this.state.segmentDragStart) return;
+
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			// Remove preview graphic
+			if (this.state.segmentPreviewGraphic) {
+				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+			}
+
+			// Create final line segment
+			const polyline = new Polyline({
+				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
+				[mapPoint.x, mapPoint.y]]],
+				spatialReference: view.spatialReference
+			});
+
+			// Get the current symbol (with arrows if enabled)
+			let finalSymbol = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+			if (this.state.arrowEnabled && finalSymbol?.type === 'simple-line') {
+				try {
+					finalSymbol = this.createLineSymbolWithBuiltInArrows(
+						finalSymbol,
+						this.state.arrowPosition,
+						this.state.arrowSize
+					);
+				} catch (error) {
+					console.warn('Error applying arrows to segment:', error);
+				}
+			}
+
+			const lineGraphic = new Graphic({
+				geometry: polyline,
+				symbol: finalSymbol.clone(),
+				attributes: {
+					uniqueId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+					isDrawing: true,
+					hideFromList: false,
+					drawMode: 'segment',
+					createdDate: Date.now(),
+					name: `segment ${this.drawLayer.graphics.length + 1}`
+				},
+				visible: true
+			});
+
+			this.drawLayer.add(lineGraphic);
+
+			// Update measurements if enabled (check both widget state and Measure component state)
+			if (this.measureRef?.current) {
+				const measureEnabled = this.measureRef.current.isMeasurementEnabled?.() || this.state.measurementCheckboxOn;
+				if (measureEnabled) {
+					try {
+						await this.measureRef.current.updateMeasurementsForGraphic(lineGraphic);
+					} catch (error) {
+						console.warn('Error updating measurements for segment:', error);
+					}
+				}
+			}
+
+			// Reset drag state
+			this.setState({
+				segmentDragStart: null,
+				segmentPreviewGraphic: null
+			});
+
+			// In single mode, deactivate the tool after drawing
+			if (this.creationMode === DrawMode.SINGLE) {
+				this.setDrawToolBtnState('');
+			}
+		});
+	}
+
+	cleanupSegmentDragHandlers = () => {
+		// Remove preview graphic if exists
+		if (this.state?.segmentPreviewGraphic && this.drawLayer) {
+			try {
+				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+			} catch (e) { /* no-op */ }
+		}
+
+		// Remove event handles
+		if (this._segmentDragHandle) {
+			this._segmentDragHandle.remove();
+			this._segmentDragHandle = null;
+		}
+		if (this._segmentPointerDownHandle) {
+			this._segmentPointerDownHandle.remove();
+			this._segmentPointerDownHandle = null;
+		}
+		if (this._segmentPointerMoveHandle) {
+			this._segmentPointerMoveHandle.remove();
+			this._segmentPointerMoveHandle = null;
+		}
+		if (this._segmentPointerUpHandle) {
+			this._segmentPointerUpHandle.remove();
+			this._segmentPointerUpHandle = null;
+		}
+
+		// Reset state
+		if (this.state?.segmentDragStart || this.state?.segmentPreviewGraphic) {
+			this.setState({
+				segmentDragStart: null,
+				segmentPreviewGraphic: null
+			});
+		}
+	}
+
   onPointSymChanged = (evt) => {
 	this.setState({
 	  currentSymbol: evt,
@@ -3275,7 +3472,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		// Check if we're exiting all drawing tools for popup restoration
 		const wasInDrawingMode = this.state.pointBtnActive || this.state.lineBtnActive ||
-			this.state.flineBtnActive || this.state.rectBtnActive ||
+			this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 			this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 			this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -3285,6 +3482,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		const isTogglingOff = (
 			(toolBtn === 'point' && this.state.pointBtnActive) ||
 			(toolBtn === 'polyline' && this.state.lineBtnActive) ||
+			(toolBtn === 'segment' && this.state.segmentBtnActive) ||
 			(toolBtn === 'freepolyline' && this.state.flineBtnActive) ||
 			(toolBtn === 'extent' && this.state.rectBtnActive) ||
 			(toolBtn === 'polygon' && this.state.polygonBtnActive) ||
@@ -3302,6 +3500,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		let cState: Partial<States> = {
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -3316,6 +3515,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			if (this.sketchViewModel) {
 				this.sketchViewModel.cancel();
 			}
+
+			// Clean up segment drag handlers if switching away from segment tool
+			this.cleanupSegmentDragHandlers();
 
 			switch (toolBtn) {
 				case 'point':
@@ -3348,6 +3550,34 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					this.sketchViewModel.polylineSymbol = finalSymbol;
 					this.sketchViewModel.create("polyline");
 					cState.lineBtnActive = true;
+					break;
+				}
+
+				case 'segment': {
+					let baseSymbol = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+					let finalSymbol: __esri.SimpleLineSymbol = baseSymbol;
+
+					// Apply arrows if enabled
+					if (this.state.arrowEnabled && baseSymbol?.type === 'simple-line') {
+						try {
+							finalSymbol = this.createLineSymbolWithBuiltInArrows(
+								baseSymbol,
+								this.state.arrowPosition,
+								this.state.arrowSize
+							);
+						} catch (error) {
+							console.warn('Error creating arrow symbol, using base symbol:', error);
+							finalSymbol = baseSymbol;
+						}
+					}
+
+					cState.currentSymbol = finalSymbol;
+					cState.currentSymbolType = JimuSymbolType.Polyline;
+					this.sketchViewModel.polylineSymbol = finalSymbol;
+
+					// Use custom pointer events for click-and-drag line segment
+					this.setupSegmentDragHandlers();
+					cState.segmentBtnActive = true;
 					break;
 				}
 
@@ -3422,6 +3652,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			cState = {
 				pointBtnActive: false,
 				lineBtnActive: false,
+				segmentBtnActive: false,
 				flineBtnActive: false,
 				rectBtnActive: false,
 				polygonBtnActive: false,
@@ -3684,7 +3915,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			showSymPreview, showTextPreview, drawGLLengthcheck, canRedo, canUndo,
 			fontColor, fontSize, fontHaloEnabled, fontHaloColor, fontHaloSize, textSymPreviewText,
 			currentSymbol, undoBtnActive, redoBtnActive, clearBtnActive, clearBtnTitle, pointBtnActive,
-			lineBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive, fpolygonBtnActive, circleBtnActive,
+			lineBtnActive, segmentBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive, fpolygonBtnActive, circleBtnActive,
 			textBtnActive, fontHalo, fontWeight, fontDecoration, fontStyle, fontRotation,
 			vAlignBaseBtnActive, vAlignBotBtnActive, vAlignMidBtnActive, vAlignTopBtnActive,
 			textPreviewHeight, hAlignLeftBtnActive, hAlignCenterBtnActive, hAlignRightBtnActive,
@@ -3692,7 +3923,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			fontOpacity, fontHaloOpacity, textHasChanged
 		} = this.state;
 
-		const isDrawingActive = pointBtnActive || lineBtnActive || flineBtnActive ||
+		const isDrawingActive = pointBtnActive || lineBtnActive || segmentBtnActive || flineBtnActive ||
 			rectBtnActive || polygonBtnActive || fpolygonBtnActive || circleBtnActive || textBtnActive;
 
 		return (
@@ -3745,6 +3976,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 									title={this.nls('drawLine')}
 								>
 									<Icon icon={lineIcon} />
+								</Button>
+								<Button
+									size="sm"
+									type="default"
+									color={this.state.segmentBtnActive ? 'primary' : 'default'}
+									active={this.state.segmentBtnActive}
+									onClick={() => this.setDrawToolBtnState('segment')}
+									title={this.nls('drawSegment')}
+								>
+									<Icon icon={segmentIcon} />
 								</Button>
 								<Button
 									size="sm"
@@ -4326,7 +4567,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			currentSymbol, currentSymbolType, fontOpacity, fontHaloOpacity, textHasChanged,
 			undoBtnActive, redoBtnActive, clearBtnActive, clearBtnTitle, canUndo, canRedo,
 			showSymPreview, showTextPreview, textPreviewisOpen, drawGLLengthcheck, rotationMode,
-			pointBtnActive, lineBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive,
+			pointBtnActive, lineBtnActive, segmentBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive,
 			fpolygonBtnActive, circleBtnActive, textBtnActive, vAlignBaseBtnActive, vAlignTopBtnActive,
 			vAlignMidBtnActive, vAlignBotBtnActive, hAlignLeftBtnActive, hAlignCenterBtnActive,
 			hAlignRightBtnActive, fsBoldBtnActive, fsItalicBtnActive, fsUnderlineBtnActive,

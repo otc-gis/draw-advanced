@@ -2356,10 +2356,8 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 				console.warn('DrawLayer not available for updateMeasurementsForGraphic'); return;
 			}
 			if (measureEnabledRef.current && graphic && !isMeasurementLabel(graphic)) {
-				debouncedUpdateMeasurements.current = debounce((g: ExtendedGraphic) => {
-					if (!shouldGenerateMeasurements(g)) return;
-					_addMeasurement(g, null, false);
-				}, 120);
+				if (!shouldGenerateMeasurements(graphic)) return;
+				_addMeasurement(graphic, null, false);
 			}
 		},
 

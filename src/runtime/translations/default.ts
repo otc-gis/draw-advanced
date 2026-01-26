@@ -2,6 +2,7 @@ export default {
   _widgetLabel: 'Draw',
   drawPoint: 'Draw point',
   drawLine: 'Draw polyline',
+  drawSegment: 'Draw line segment',
   drawFreeLine: 'Draw freehand polyline',
   drawRectangle: 'Draw rectangle',
   drawPolygon: 'Draw polygon',
