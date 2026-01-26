@@ -4,6 +4,7 @@ import { IMConfig, DrawMode } from '../config';
 import defaultMessages from './translations/default';
 import { MapWidgetSelector, SettingSection, SettingRow } from 'jimu-ui/advanced/setting-components';
 import { Select, Option, defaultMessages as jimuUIDefaultMessages, Checkbox, TextInput, Label, Button, Alert } from 'jimu-ui'
+import { ColorPicker } from 'jimu-ui/basic/color-picker'
 import { SidePopper } from 'jimu-ui/advanced/setting-components'
 import UnitMaker from './components/unitMaker';
 
@@ -25,13 +26,13 @@ const defaultDistanceUnits: Unit[] = [
 ];
 
 const defaultAreaUnits: Unit[] = [
-    { unit: 'square-kilometers', label: 'Square Kilometers', abbreviation: 'km²', conversion: 0.000001 },
-    { unit: 'square-miles', label: 'Square Miles', abbreviation: 'mi²', conversion: 3.86102e-7 },
+    { unit: 'square-kilometers', label: 'Square Kilometers', abbreviation: 'kmï¿½', conversion: 0.000001 },
+    { unit: 'square-miles', label: 'Square Miles', abbreviation: 'miï¿½', conversion: 3.86102e-7 },
     { unit: 'acres', label: 'Acres', abbreviation: 'ac', conversion: 0.000247105 },
     { unit: 'hectares', label: 'Hectares', abbreviation: 'ha', conversion: 0.0001 },
-    { unit: 'square-meters', label: 'Square Meters', abbreviation: 'm²', conversion: 1 },
-    { unit: 'square-feet', label: 'Square Feet', abbreviation: 'ft²', conversion: 10.7639 },
-    { unit: 'square-yards', label: 'Square Yards', abbreviation: 'yd²', conversion: 1.19599 }
+    { unit: 'square-meters', label: 'Square Meters', abbreviation: 'mï¿½', conversion: 1 },
+    { unit: 'square-feet', label: 'Square Feet', abbreviation: 'ftï¿½', conversion: 10.7639 },
+    { unit: 'square-yards', label: 'Square Yards', abbreviation: 'ydï¿½', conversion: 1.19599 }
 ];
 
 
@@ -106,6 +107,13 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
         this.props.onSettingChange({
             id: this.props.id,
             config: this.props.config.set('title', value)
+        })
+    }
+
+    handleDefaultSymbolColor = (color: string) => {
+        this.props.onSettingChange({
+            id: this.props.id,
+            config: this.props.config.set('defaultSymbolColor', color)
         })
     }
 
@@ -270,6 +278,13 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
                                 <Checkbox checked={this.props.config.changeListMode} onChange={this.handleChangeListMode} />
                                 <span>Allow Users To Show/Hide In Map Layer List</span>
                             </div>
+                            <Label className='w-100 mt-3 d-flex align-items-center'>
+                                <span className='mr-2'>Default Symbol Color:</span>
+                                <ColorPicker
+                                    color={config.defaultSymbolColor || '#007ac2'}
+                                    onChange={this.handleDefaultSymbolColor}
+                                />
+                            </Label>
                         </SettingRow>
                         <SettingRow label='Measurement Settings' flow='wrap'>
                             <Button

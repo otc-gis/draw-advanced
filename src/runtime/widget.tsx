@@ -1571,6 +1571,38 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				this.sketchViewModel.on('create', this.svmGraCreate);
 				this.sketchViewModel.on('update', this.svmGraUpdate);
 
+				// Apply default symbol color from builder configuration
+				const defaultColor = this.props.config.defaultSymbolColor;
+				if (defaultColor) {
+					const color = new Color(defaultColor);
+
+					// Update point symbol
+					const pointSym = this.sketchViewModel.pointSymbol as __esri.SimpleMarkerSymbol;
+					if (pointSym) {
+						pointSym.color = color;
+						this.sketchViewModel.pointSymbol = pointSym;
+					}
+
+					// Update polyline symbol
+					const lineSym = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+					if (lineSym) {
+						lineSym.color = color;
+						this.sketchViewModel.polylineSymbol = lineSym;
+					}
+
+					// Update polygon symbol
+					const fillSym = this.sketchViewModel.polygonSymbol as __esri.SimpleFillSymbol;
+					if (fillSym) {
+						const fillColor = color.clone();
+						fillColor.a = 0.25;
+						fillSym.color = fillColor;
+						if (fillSym.outline) {
+							fillSym.outline.color = color;
+						}
+						this.sketchViewModel.polygonSymbol = fillSym;
+					}
+				}
+
 				//console.log('✅ SketchViewModel fully initialized and ready');
 			} catch (error) {
 				console.error('Error creating SketchViewModel:', error);

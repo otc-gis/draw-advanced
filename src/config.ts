@@ -18,6 +18,7 @@ export interface Config {
     defaultDistance: number
     userAreas: [Object]
     defaultArea: number
+    defaultSymbolColor?: string
 }
 
 export enum DrawMode{
