@@ -2471,8 +2471,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						break;
 				}
 			} else if (this.creationMode === 'single') {
-				// For single mode: if tool was text, we already set symbol; now exit draw mode
-				this.setDrawToolBtnState(null);
+				// For single mode: exit draw mode, but NOT for text - text needs the popper to stay open
+				// The text tool will exit draw mode when the user presses Enter or closes the popper
+				if (this.state.currentTool !== 'text') {
+					this.setDrawToolBtnState(null);
+				}
 			}
 
 			// ---- 8) Optional: light refresh to ensure visibility in edge cases ----
