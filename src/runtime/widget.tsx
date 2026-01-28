@@ -412,7 +412,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						>
 							<span className='icon-btn-sizer'>
 								<div className="justify-content-center align-items-center symbol-wapper outer-preview-btn d-flex">
-									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item">
+									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item" style={{ position: 'relative' }}>
 										<span className='text-symbol-span' style={{
 											color: fontColor,
 											fontSize: `${fontSize}px`,
@@ -420,21 +420,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 											fontStyle,
 											fontFamily: currentTextSymbol.font.family,
 											textDecoration: fontDecoration,
-											zIndex: 100,
-											WebkitTransform: `rotate(${fontRotation}deg)`
-										}}>
-											{currentTextSymbol.text}
-										</span>
-										<span style={{
-											color: fontColor,
-											fontSize: `${fontSize}px`,
-											WebkitTextStroke: fontHalo,
-											fontWeight,
-											fontStyle,
-											fontFamily: currentTextSymbol.font.family,
-											textDecoration: fontDecoration,
-											position: 'absolute',
-											WebkitTransform: `rotate(${fontRotation}deg)`
+											WebkitTransform: `rotate(${fontRotation}deg)`,
+											WebkitTextStroke: fontHalo
 										}}>
 											{currentTextSymbol.text}
 										</span>
@@ -2678,8 +2665,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						}
 					}
 				}
-			} else if (evt.state === 'complete' || evt.state === 'cancel') {
-				// When editing is complete or cancelled, reset states and clear selection overlays
+			} else if (evt.state === 'complete') {
+				// When editing is complete, reset states and clear selection overlays
 				this.setState({
 					graphics: null,
 					clearBtnTitle: this.nls('drawClear'),
@@ -2699,7 +2686,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						});
 					}
 				} catch (e) {
-					console.warn('Error clearing selection overlays on update complete/cancel:', e);
+					console.warn('Error clearing selection overlays on update complete:', e);
 				}
 
 				// ADDITION: Ensure arrows are preserved after editing completion
@@ -2726,6 +2713,41 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 							}
 						}
 					}
+				}
+			} else if (evt.state === 'cancel') {
+				// When editing is cancelled, reset all drawing tool states
+				this.setState({
+					graphics: null,
+					clearBtnTitle: this.nls('drawClear'),
+					rotationMode: false,
+					pointBtnActive: false,
+					lineBtnActive: false,
+					segmentBtnActive: false,
+					flineBtnActive: false,
+					rectBtnActive: false,
+					polygonBtnActive: false,
+					fpolygonBtnActive: false,
+					circleBtnActive: false,
+					textBtnActive: false,
+					currentTool: '',
+					showSymPreview: false,
+					showTextPreview: false
+				});
+
+				// Clear all selection overlays (orange boxes)
+				try {
+					if (this.drawLayer) {
+						this.drawLayer.graphics.toArray().forEach((g: any) => {
+							if (g._selectionOverlay) {
+								try {
+									this.drawLayer.remove(g._selectionOverlay);
+								} catch { }
+								g._selectionOverlay = null;
+							}
+						});
+					}
+				} catch (e) {
+					console.warn('Error clearing selection overlays on update cancel:', e);
 				}
 			}
 		} catch (error) {
@@ -4233,7 +4255,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 								backgroundColor: backgroundColorString
 							}}>
 								<div>
-									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item">
+									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item" style={{ position: 'relative' }}>
 										<span className='text-symbol-span' style={{
 											color: `${this.state.fontColor}`,
 											fontSize: `${this.state.fontSize}px`,
@@ -4241,25 +4263,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 											fontStyle: this.state.fontStyle,
 											fontFamily: this.state.currentTextSymbol.font.family,
 											textDecoration: this.state.fontDecoration,
-											zIndex: 100,
 											WebkitTransform: `rotate(${this.state.fontRotation}deg)`,
 											MozTransition: `rotate(${this.state.fontRotation}deg)`,
-											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`
-										}}>
-											{this.state.textSymPreviewText}
-										</span>
-										<span style={{
-											color: `${this.state.fontColor}`,
-											fontSize: `${this.state.fontSize}px`,
-											WebkitTextStroke: `${this.state.fontHalo}`,
-											fontWeight: this.state.fontWeight === 'normal' ? 'normal' : 'bold',
-											fontStyle: this.state.fontStyle,
-											fontFamily: this.state.currentTextSymbol.font.family,
-											textDecoration: this.state.fontDecoration,
-											position: 'absolute',
-											WebkitTransform: `rotate(${this.state.fontRotation}deg)`,
-											MozTransition: `rotate(${this.state.fontRotation}deg)`,
-											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`
+											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`,
+											WebkitTextStroke: `${this.state.fontHalo}`
 										}}>
 											{this.state.textSymPreviewText}
 										</span>
