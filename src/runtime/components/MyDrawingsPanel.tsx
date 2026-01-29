@@ -35,6 +35,7 @@ import { InputUnit } from 'jimu-ui/advanced/style-setting-components';
 import { Icon } from 'jimu-ui';
 
 import { TextStyleEditor } from './TextStyleEditor';
+import { UndoManager } from '../lib/undo-manager';
 
 import { Alert } from 'jimu-ui';
 import * as projection from 'esri/geometry/projection';
@@ -83,6 +84,7 @@ interface MyDrawingsPanelProps {
     isActiveTab: boolean;
     onMeasurementSystemControl?: (enabled: boolean) => void;
     onClearSelectionOverlays?: () => void;
+    undoManager?: UndoManager; // Global undo/redo manager
 }
 
 interface MyDrawingsPanelState {
@@ -2158,6 +2160,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
         try {
             //console.log(`Finishing deletion of: ${graphicToDelete.attributes?.name || 'unnamed'}`);
 
+            // Record undo operation BEFORE removing
+            if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+                this.props.undoManager.recordRemove(
+                    graphicToDelete,
+                    `Remove ${graphicToDelete.attributes?.name || 'graphic'}`
+                );
+            }
+
             // Mark that we're about to update the graphics layer
             this.ignoreNextGraphicsUpdate = true;
 
@@ -2413,6 +2423,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     private continueDeleteGraphic = (index: number, graphicToDelete: ExtendedGraphic) => {
         try {
             //console.log(`➡️ Continuing deletion after SketchViewModel cancel`);
+
+            // Record undo operation BEFORE removing
+            if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+                this.props.undoManager.recordRemove(
+                    graphicToDelete,
+                    `Remove ${graphicToDelete.attributes?.name || 'graphic'}`
+                );
+            }
 
             // 🔧 STEP 1: Remove attached buffer IMMEDIATELY (before anything else)
             if (graphicToDelete.bufferGraphic) {
@@ -5375,6 +5393,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
     performClearAll = () => {
         //console.log(`🗑️ Starting clear all operation for ${this.state.drawings.length} drawings`);
+
+        // Record clear all operation for undo BEFORE removing
+        if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+            const allGraphics = this.props.graphicsLayer?.graphics?.toArray() || [];
+            if (allGraphics.length > 0) {
+                this.props.undoManager.recordClearAll(allGraphics, 'Clear all drawings');
+            }
+        }
 
         // ✅ Capture original measurement state (proxy = any measurement labels present)
         this._measurementWasEnabled = false;

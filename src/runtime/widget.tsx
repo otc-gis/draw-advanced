@@ -14,6 +14,7 @@ import { CloseOutlined } from 'jimu-icons/outlined/editor/close';
 import SettingOutlined from 'jimu-icons/svg/outlined/application/setting.svg'
 import { JimuMapView, JimuMapViewComponent } from 'jimu-arcgis';
 import { getStyle } from './lib/style';
+import { UndoManager, OperationType } from './lib/undo-manager';
 import defMessages from './translations/default';
 import SketchViewModel from 'esri/widgets/Sketch/SketchViewModel';
 import { SymbolSelector, JimuSymbolType } from 'jimu-ui/advanced/map';
@@ -260,6 +261,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	
 	private _selectionEpoch = 0;
 	private _measurementWasEnabled: boolean = false;
+	private undoManager: UndoManager = new UndoManager(50);
 	private _measurementUpdateTimeout: any = null;
 	private _activeMeasurementUpdateTimeout: any = null;
 	private _segmentPointerDownHandle: __esri.Handle = null;
@@ -1087,8 +1089,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			drawGLLengthcheck: false,
 			currentTool: '',
 			clearBtnTitle: this.nls('drawClear'),
-			canUndo: true,
-			canRedo: true,
+			canUndo: false,
+			canRedo: false,
 			showTextPreview: false,
 			textSymPreviewText: 'Text',
 			fontColor: 'rgba(0,0,0,1)',
@@ -1154,6 +1156,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		// Initialize drawing map for graphic tracking
 		this._drawingMap = new Map();
+
+		// Initialize UndoManager with the draw layer
+		this.undoManager.setLayer(this.drawLayer);
+		this.undoManager.setStateChangeCallback((canUndo, canRedo) => {
+			this.setState({ canUndo, canRedo });
+		});
 
 		// Listen for save events from BufferControls
 		window.addEventListener('saveDrawingsToStorage', this.handleSaveEvent);
@@ -2434,6 +2442,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				g.attributes.name = `${this.state.currentTool} ${idx}`;
 			} catch { /* best effort */ }
 
+			// ---- 5.5) Record operation for global undo ----
+			try {
+				if (!this.undoManager.isPerformingUndoRedo()) {
+					this.undoManager.recordAdd(g, `Add ${g.attributes?.name || this.state.currentTool}`);
+				}
+			} catch (e) {
+				console.warn('Error recording undo operation:', e);
+			}
+
 			// ---- 6) Persist drawings (deferred a tick) ----
 			setTimeout(() => {
 				try {
@@ -2944,6 +2961,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 			this.drawLayer.add(lineGraphic);
 
+			// Record undo operation for segment drawing
+			if (!this.undoManager.isPerformingUndoRedo()) {
+				this.undoManager.recordAdd(lineGraphic, `Add ${lineGraphic.attributes?.name || 'segment'}`);
+			}
+
 			// Update measurements if enabled (check both widget state and Measure component state)
 			if (this.measureRef?.current) {
 				const measureEnabled = this.measureRef.current.isMeasurementEnabled?.() || this.state.measurementCheckboxOn;
@@ -3086,6 +3108,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		try {
 			if (this.state.graphics && this.state.graphics.length) {
+				// Record batch remove operation for undo BEFORE removing
+				try {
+					if (!this.undoManager.isPerformingUndoRedo()) {
+						this.undoManager.recordBatchRemove(
+							this.state.graphics,
+							`Remove ${this.state.graphics.length} selected drawing(s)`
+						);
+					}
+				} catch (e) {
+					console.warn('Error recording batch remove for undo:', e);
+				}
+
 				// Remove any associated measurements, buffers, and attached buffers before deleting the drawing
 				this.state.graphics.forEach((gra: Graphic) => {
 					try {
@@ -3140,6 +3174,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 			// If clearing all graphics, also remove all buffers and clean up watchers
 			const allGraphics = this.drawLayer.graphics.toArray();
+
+			// Record clear all operation for undo BEFORE removing
+			try {
+				if (!this.undoManager.isPerformingUndoRedo() && allGraphics.length > 0) {
+					this.undoManager.recordClearAll(allGraphics, 'Clear all drawings');
+				}
+			} catch (e) {
+				console.warn('Error recording clear all for undo:', e);
+			}
 
 			// 🔧 ENHANCED: Remove ALL buffer types when clearing all
 			const allBuffers = allGraphics.filter(g =>
@@ -3197,38 +3240,50 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	};
 
 	drawUndoBtnClick = () => {
-		if (!this.sketchViewModel || !this.sketchViewModel.view) {
-			console.warn('SketchViewModel not available for undo');
-			return;
-		}
-
 		try {
-			if (this.sketchViewModel.canUndo()) {
+			// First check if SketchViewModel is actively drawing and can undo vertices
+			const svmIsActive = this.sketchViewModel &&
+				this.sketchViewModel.view &&
+				this.sketchViewModel.state === 'active' &&
+				this.sketchViewModel.canUndo();
+
+			if (svmIsActive) {
+				// Use SketchViewModel's undo for vertex-level operations during active drawing
 				this.sketchViewModel.undo();
+				return;
 			}
-			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
-			});
+
+			// Otherwise use the global UndoManager for completed operations
+			if (this.undoManager.canUndo()) {
+				this.undoManager.undo();
+				// Trigger save after undo
+				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+			}
 		} catch (error) {
 			console.error('Error in drawUndoBtnClick:', error);
 		}
 	}
 
 	drawRedoBtnClick = () => {
-		if (!this.sketchViewModel || !this.sketchViewModel.view) {
-			console.warn('SketchViewModel not available for redo');
-			return;
-		}
-
 		try {
-			if (this.sketchViewModel.canRedo()) {
+			// First check if SketchViewModel is actively drawing and can redo vertices
+			const svmIsActive = this.sketchViewModel &&
+				this.sketchViewModel.view &&
+				this.sketchViewModel.state === 'active' &&
+				this.sketchViewModel.canRedo();
+
+			if (svmIsActive) {
+				// Use SketchViewModel's redo for vertex-level operations during active drawing
 				this.sketchViewModel.redo();
+				return;
 			}
-			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
-			});
+
+			// Otherwise use the global UndoManager for completed operations
+			if (this.undoManager.canRedo()) {
+				this.undoManager.redo();
+				// Trigger save after redo
+				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+			}
 		} catch (error) {
 			console.error('Error in drawRedoBtnClick:', error);
 		}
@@ -3982,6 +4037,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						showAlert={this.showAlert}
 						isActiveTab={this.state.activeTab === 'mydrawings'}
 						onClearSelectionOverlays={this.clearSelectionOverlaysInDrawLayer}
+						undoManager={this.undoManager}
 					/>
 				)}
 			</div>
