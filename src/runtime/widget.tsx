@@ -1,4 +1,4 @@
-﻿/** @jsx jsx */
+/** @jsx jsx */
 import { React, AllWidgetProps, jsx, WidgetState } from 'jimu-core';
 import { useEffect, useRef, useState } from 'react';
 import { IMConfig, DrawMode } from '../config';
@@ -1157,6 +1157,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		// Listen for save events from BufferControls
 		window.addEventListener('saveDrawingsToStorage', this.handleSaveEvent);
+
+		// Add global ESC key listener as fallback for Case 1 & Case 2
+		this.handleGlobalKeyDown = (event) => {
+			if (event.key === 'Escape' || event.key === 'Esc') {
+				// Deactivate any active drawing tool when ESC is pressed
+				this.setDrawToolBtnState('');
+			}
+		};
+		window.addEventListener('keydown', this.handleGlobalKeyDown);
 	}
 
 	// Add this new method to handle save events
@@ -1330,6 +1339,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}
 
 	componentWillUnmount() {
+		// Clean up global ESC key listener
+		if (this.handleGlobalKeyDown) {
+			window.removeEventListener('keydown', this.handleGlobalKeyDown);
+		}
+
 		// Clean up segment drag handlers
 		this.cleanupSegmentDragHandlers();
 
@@ -1581,6 +1595,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 				this.sketchViewModel.on('create', this.svmGraCreate);
 				this.sketchViewModel.on('update', this.svmGraUpdate);
+
+				// Add ESC key listener to the view to handle Case 1: Tool selected, nothing placed
+				try {
+					view.on('key-down', (event) => {
+						if (event.key === 'Escape' || event.key === 'Esc') {
+							// Force deactivate any active drawing tool when ESC is pressed
+							this.setDrawToolBtnState('');
+						}
+					});
+				} catch (error) {
+					// Silently fail if ESC listener can't be attached
+				}
 
 				// Apply default symbol color from builder configuration
 				const defaultColor = this.props.config.defaultSymbolColor;
@@ -2731,7 +2757,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					textBtnActive: false,
 					currentTool: '',
 					showSymPreview: false,
-					showTextPreview: false
+					showTextPreview: false,
+					currentSymbol: null,
+					currentSymbolType: null,
+					currentTextSymbol: new TextSymbol({
+						verticalAlignment: 'middle',
+						font: { family: 'Arial' },
+						text: 'Text'
+					})
 				});
 
 				// Clear all selection overlays (orange boxes)
@@ -3212,6 +3245,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}, ()=>{this.updateSelectedTextGras()});
   }
 
+  handleGlobalKeyDown: (event: KeyboardEvent) => void;
+
   handleTextPopperEnterKey = (evt) => {
 	// Check if Enter key was pressed
 	if (evt.key === 'Enter') {
@@ -3669,6 +3704,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 				default:
 					// Exiting all drawing tools - cancel is already called above
+					// Clear symbol-related state when exiting drawing mode
+					cState.showSymPreview = false;
+					cState.showTextPreview = false;
+					cState.currentSymbol = null;
+					cState.currentSymbolType = null;
+					cState.currentTextSymbol = new TextSymbol({
+						verticalAlignment: 'middle',
+						font: { family: 'Arial' },
+						text: 'Text'
+					});
 					break;
 			}
 		} catch (error) {
@@ -3684,7 +3729,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				fpolygonBtnActive: false,
 				circleBtnActive: false,
 				textBtnActive: false,
-				currentTool: ''
+				currentTool: '',
+				showSymPreview: false,
+				showTextPreview: false,
+				currentSymbol: null,
+				currentSymbolType: null,
+				currentTextSymbol: new TextSymbol({
+					verticalAlignment: 'middle',
+					font: { family: 'Arial' },
+					text: 'Text'
+				})
 			};
 		}
 
