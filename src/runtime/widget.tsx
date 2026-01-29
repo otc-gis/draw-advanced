@@ -1,4 +1,4 @@
-/** @jsx jsx */
+﻿/** @jsx jsx */
 import { React, AllWidgetProps, jsx, WidgetState } from 'jimu-core';
 import { useEffect, useRef, useState } from 'react';
 import { IMConfig, DrawMode } from '../config';
@@ -2006,6 +2006,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		// Cancel any active operations before starting a new one
 		try {
 			this.sketchViewModel.cancel();
+			// Update undo/redo state after cancel (cancel clears SVM's stack, but UndoManager persists)
+			this.setState({
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 		} catch (error) {
 			console.warn('Error canceling sketch operation:', error);
 			return;
@@ -2516,6 +2521,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					}
 				} catch { /* no-op */ }
 			});
+
+			// ---- 9) Update undo/redo state after graphic creation ----
+			this.setState({
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 		} catch (err) {
 			console.error('Error in svmGraCreate:', err);
 		}
@@ -2530,9 +2541,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			}
 
 			// Update undo/redo availability in state
+			// Use SketchViewModel's state during active drawing (for vertex-level undo)
+			// Otherwise use UndoManager's state
+			const svmIsActive = this.sketchViewModel.state === 'active';
 			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
+				canUndo: svmIsActive ? this.sketchViewModel.canUndo() : this.undoManager.canUndo(),
+				canRedo: svmIsActive ? this.sketchViewModel.canRedo() : this.undoManager.canRedo()
 			});
 
 			if (evt.state === 'start') {
@@ -2978,10 +2992,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				}
 			}
 
-			// Reset drag state
+			// Reset drag state and update undo/redo state
 			this.setState({
 				segmentDragStart: null,
-				segmentPreviewGraphic: null
+				segmentPreviewGraphic: null,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
 			});
 
 			// In single mode, deactivate the tool after drawing
@@ -3227,15 +3243,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// BUGFIX: Removed this.sketchViewModel.cancel() to prevent button state mismatch
 			// This was causing the draw tools to become inactive while buttons remained visually selected
 
-			// Close the confirmation dialog
-			this.setState({ confirmDelete: false });
+			// Close the confirmation dialog and update undo/redo state
+			this.setState({
+				confirmDelete: false,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 
 			//console.log(`✅ Widget: Clear all completed with buffer cleanup`);
 
 		} catch (error) {
 			console.error('Error in drawClearBtnClick:', error);
 			// Ensure confirmation dialog is closed even if there's an error
-			this.setState({ confirmDelete: false });
+			this.setState({
+				confirmDelete: false,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 		}
 	};
 
@@ -3250,14 +3274,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			if (svmIsActive) {
 				// Use SketchViewModel's undo for vertex-level operations during active drawing
 				this.sketchViewModel.undo();
+				// Update state after SVM undo
+				this.setState({
+					canUndo: this.sketchViewModel.canUndo(),
+					canRedo: this.sketchViewModel.canRedo()
+				});
 				return;
 			}
 
 			// Otherwise use the global UndoManager for completed operations
 			if (this.undoManager.canUndo()) {
 				this.undoManager.undo();
-				// Trigger save after undo
+				// Trigger save after undo and update state
 				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+				this.setState({
+					canUndo: this.undoManager.canUndo(),
+					canRedo: this.undoManager.canRedo()
+				});
 			}
 		} catch (error) {
 			console.error('Error in drawUndoBtnClick:', error);
@@ -3275,14 +3308,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			if (svmIsActive) {
 				// Use SketchViewModel's redo for vertex-level operations during active drawing
 				this.sketchViewModel.redo();
+				// Update state after SVM redo
+				this.setState({
+					canUndo: this.sketchViewModel.canUndo(),
+					canRedo: this.sketchViewModel.canRedo()
+				});
 				return;
 			}
 
 			// Otherwise use the global UndoManager for completed operations
 			if (this.undoManager.canRedo()) {
 				this.undoManager.redo();
-				// Trigger save after redo
+				// Trigger save after redo and update state
 				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+				this.setState({
+					canUndo: this.undoManager.canUndo(),
+					canRedo: this.undoManager.canRedo()
+				});
 			}
 		} catch (error) {
 			console.error('Error in drawRedoBtnClick:', error);
@@ -4233,7 +4275,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					{/* Bottom Toolbar */}
 					<div className="drawToolbarBottomDiv">
 					
-						{(canUndo || canRedo) && (
+						{(drawGLLengthcheck || canUndo || canRedo) && (
 							<div className="d-flex gap-2">
 								<Button
 									size="sm"
