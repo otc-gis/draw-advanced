@@ -2898,9 +2898,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
 			if (!mapPoint) return;
 
-			// Remove old preview graphic
+			// Remove old preview graphic with error handling
 			if (this.state.segmentPreviewGraphic) {
-				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+				try {
+					if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
+						this.drawLayer.remove(this.state.segmentPreviewGraphic);
+					}
+				} catch (e) {
+					console.warn('Error removing preview graphic in pointer-move:', e);
+				}
 			}
 
 			// Create preview line
@@ -2933,9 +2939,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
 			if (!mapPoint) return;
 
-			// Remove preview graphic
-			if (this.state.segmentPreviewGraphic) {
-				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+			// Remove preview graphic with error handling - capture reference before async operations
+			const previewToRemove = this.state.segmentPreviewGraphic;
+			if (previewToRemove) {
+				try {
+					if (this.drawLayer.graphics.includes(previewToRemove)) {
+						this.drawLayer.remove(previewToRemove);
+					}
+				} catch (e) {
+					console.warn('Error removing preview graphic in pointer-up:', e);
+				}
+				// Immediately clear state reference to prevent race conditions
+				this.setState({ segmentPreviewGraphic: null });
 			}
 
 			// Create final line segment
@@ -3008,10 +3023,27 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}
 
 	cleanupSegmentDragHandlers = () => {
-		// Remove preview graphic if exists
+		// Remove preview graphic if exists with improved error handling
 		if (this.state?.segmentPreviewGraphic && this.drawLayer) {
 			try {
-				this.drawLayer.remove(this.state.segmentPreviewGraphic);
+				if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
+					this.drawLayer.remove(this.state.segmentPreviewGraphic);
+				}
+			} catch (e) { /* no-op */ }
+		}
+
+		// Defensive cleanup: remove any orphaned preview graphics from the layer
+		if (this.drawLayer?.graphics) {
+			try {
+				const previewGraphics = this.drawLayer.graphics.filter(
+					(g: __esri.Graphic) => g.attributes?.isPreview === true
+				).toArray();
+
+				previewGraphics.forEach((g: __esri.Graphic) => {
+					try {
+						this.drawLayer.remove(g);
+					} catch (e) { /* no-op */ }
+				});
 			} catch (e) { /* no-op */ }
 		}
 
@@ -3265,6 +3297,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 	drawUndoBtnClick = () => {
 		try {
+			// Clean up any lingering preview graphics before undo
+			this.cleanupPreviewGraphics();
+
 			// First check if SketchViewModel is actively drawing and can undo vertices
 			const svmIsActive = this.sketchViewModel &&
 				this.sketchViewModel.view &&
@@ -3297,8 +3332,52 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		}
 	}
 
+	/**
+	 * Clean up any preview graphics that may be lingering in the draw layer.
+	 * This handles race conditions where undo is pressed during segment drawing.
+	 */
+	cleanupPreviewGraphics = () => {
+		try {
+			// Clean up state-tracked preview graphic
+			if (this.state?.segmentPreviewGraphic) {
+				try {
+					if (this.drawLayer?.graphics.includes(this.state.segmentPreviewGraphic)) {
+						this.drawLayer.remove(this.state.segmentPreviewGraphic);
+					}
+				} catch (e) { /* no-op */ }
+				this.setState({ segmentPreviewGraphic: null });
+			}
+
+			// Defensive cleanup: remove any graphics with isPreview attribute
+			// This catches orphaned preview graphics that may have been missed
+			if (this.drawLayer?.graphics) {
+				const previewGraphics = this.drawLayer.graphics.filter(
+					(g: __esri.Graphic) => g.attributes?.isPreview === true
+				).toArray();
+
+				previewGraphics.forEach((g: __esri.Graphic) => {
+					try {
+						this.drawLayer.remove(g);
+					} catch (e) {
+						console.warn('Error removing orphaned preview graphic:', e);
+					}
+				});
+			}
+
+			// Also reset drag state if active
+			if (this.state?.segmentDragStart) {
+				this.setState({ segmentDragStart: null });
+			}
+		} catch (error) {
+			console.warn('Error in cleanupPreviewGraphics:', error);
+		}
+	}
+
 	drawRedoBtnClick = () => {
 		try {
+			// Clean up any lingering preview graphics before redo
+			this.cleanupPreviewGraphics();
+
 			// First check if SketchViewModel is actively drawing and can redo vertices
 			const svmIsActive = this.sketchViewModel &&
 				this.sketchViewModel.view &&
