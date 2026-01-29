@@ -1080,7 +1080,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			currentSymbolType: null,
 			currentTextSymbol: new TextSymbol({
 				verticalAlignment: 'middle',
-				font: { family: 'Arial' },
+				font: { family: 'Arial', size: 12 }, // FONT SIZE
 				text: 'Text'
 			}),
 			undoBtnActive: false,
@@ -1094,7 +1094,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			showTextPreview: false,
 			textSymPreviewText: 'Text',
 			fontColor: 'rgba(0,0,0,1)',
-			fontSize: `${new TextSymbol().font.size ?? 14}`,
+			fontSize: `${new TextSymbol().font.size ?? 12}`, // FONT SIZE
 			fontHaloSize: 1,
 			fontHaloColor: 'rgba(255,255,255,1)',
 			fontHaloEnabled: false,
@@ -2793,7 +2793,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					currentSymbolType: null,
 					currentTextSymbol: new TextSymbol({
 						verticalAlignment: 'middle',
-						font: { family: 'Arial' },
+						font: { family: 'Arial', size: 12 }, // FONT SIZE
 						text: 'Text'
 					})
 				});
@@ -3808,7 +3808,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					cState.currentSymbolType = null;
 					cState.currentTextSymbol = new TextSymbol({
 						verticalAlignment: 'middle',
-						font: { family: 'Arial' },
+						font: { family: 'Arial', size: 12 }, // FONT SIZE
 						text: 'Text'
 					});
 					break;
@@ -3833,7 +3833,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				currentSymbolType: null,
 				currentTextSymbol: new TextSymbol({
 					verticalAlignment: 'middle',
-					font: { family: 'Arial' },
+					font: { family: 'Arial', size: 12 }, // FONT SIZE
 					text: 'Text'
 				})
 			};

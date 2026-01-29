@@ -1424,7 +1424,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 
 			// ENHANCED: More thorough state synchronization from actual symbol
 			setMeasurementFontColor(convertSymbolColorToColorPickerValue(currentSymbol.color));
-			setMeasurementFontSize(currentSymbol.font.size || 14);
+			setMeasurementFontSize(currentSymbol.font.size || 12);
 			setMeasurementFontRotation(currentSymbol.angle || 0);
 
 			// FIXED: Proper halo state detection
