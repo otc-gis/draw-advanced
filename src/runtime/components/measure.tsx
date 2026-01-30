@@ -86,7 +86,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	let currentMapView: __esri.MapView | __esri.SceneView | null = null;
 
 	// All useRef calls moved to the top level of the component
-	const measureEnabledRef = useRef(false);
+	const measureEnabledRef = useRef(props.config.measurementsEnabledByDefault !== false);
 	const editableMeasurementsRef = useRef(false);
 
 	// 🔧 NEW: Store listeners in refs for immediate synchronous access
@@ -163,7 +163,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	const [areaUnit, setAreaUnit] = useState(areaUnits[props.config.defaultArea] || areaUnits[0])
 	const [availableDistanceUnits, setAvailableDistanceUnits] = useState(distanceUnits)
 	const [availableAreaUnits, setAvailableAreaUnits] = useState(areaUnits)
-	const [measureEnabled, setMeasureEnabledState] = useState(true)
+	const [measureEnabled, setMeasureEnabledState] = useState(props.config.measurementsEnabledByDefault !== false)
 
 	const setMeasureEnabled = (value: boolean) => {
 		//console.log('🔧 setMeasureEnabled called:', value, 'Stack trace:', new Error().stack);

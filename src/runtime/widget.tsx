@@ -1134,7 +1134,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			arrowEnabled: false,
 			arrowPosition: 'end',
 			arrowSize: 24,
-			measurementCheckboxOn: true,
+			measurementCheckboxOn: this.props.config.measurementsEnabledByDefault !== false,
 			segmentDragStart: null,
 			segmentPreviewGraphic: null
 		};

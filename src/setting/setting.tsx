@@ -133,6 +133,13 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
         this.setState({ defaultAreaUnit: value })
     }
 
+    handleMeasurementsEnabledByDefault = () => {
+        this.props.onSettingChange({
+            id: this.props.id,
+            config: this.props.config.set('measurementsEnabledByDefault', !this.props.config.measurementsEnabledByDefault)
+        })
+    }
+
     handleAddUnit = (newUnit: Unit, type: 'linear' | 'area') => {
         if (type === 'linear') {
             // Convert to mutable array, add item, then save
@@ -287,6 +294,10 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
                             </Label>
                         </SettingRow>
                         <SettingRow label='Measurement Settings' flow='wrap'>
+                            <div className='mb-2'>
+                                <Checkbox checked={this.props.config.measurementsEnabledByDefault !== false} onChange={this.handleMeasurementsEnabledByDefault} />
+                                <span>Enable Measurements By Default</span>
+                            </div>
                             <Button
                                 onClick={() => this.setState({ linearSidePopper: true })}
                             >

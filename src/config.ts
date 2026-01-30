@@ -19,6 +19,7 @@ export interface Config {
     userAreas: [Object]
     defaultArea: number
     defaultSymbolColor?: string
+    measurementsEnabledByDefault?: boolean
 }
 
 export enum DrawMode{
