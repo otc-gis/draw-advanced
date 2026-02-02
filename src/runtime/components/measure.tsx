@@ -4085,8 +4085,8 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 										drawLayer?.graphics?.length < 1
 											? 'Enable Measurements'
 											: measureEnabled
-												? 'Measurements [Adding Measurements]'
-												: 'Measurements [Removing Measurements]'
+												? 'Measurements'
+												: 'Measurements'
 									}
 									onCheckedChange={(e) => {
 										//console.log('🔧 User toggled measurements:', e);
