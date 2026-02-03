@@ -1,4 +1,4 @@
-﻿/** @jsx jsx */
+/** @jsx jsx */
 import { React, AllWidgetProps, jsx, WidgetState } from 'jimu-core';
 import { useEffect, useRef, useState } from 'react';
 import { IMConfig, DrawMode } from '../config';
@@ -3006,6 +3006,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					}
 				}
 			}
+
+			// Notify BufferControls that a new graphic was created (segment tool bypasses SketchViewModel.create)
+			window.dispatchEvent(new CustomEvent('graphicCreated', {
+				detail: { graphic: lineGraphic }
+			}));
 
 			// Reset drag state and update undo/redo state
 			this.setState({
