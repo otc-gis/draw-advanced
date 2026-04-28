@@ -185,6 +185,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     private _measurementWasEnabled: boolean = false;
     private _originalQuality: string = 'high';
     private _isInteracting: boolean = false;
+    private _interactionHandles: __esri.Handle[] = [];
     private processedMeasurementGraphics = new Set<string>()
     private projectGeometryToWGS84 = async (geometry: __esri.Geometry): Promise<__esri.Geometry | null> => {
         try {
@@ -3413,6 +3414,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
             this._savePositionTimeout = null;
         }
 
+        // Clean up interaction handlers (drag/mouse-wheel/key listeners on the view)
+        if (this._interactionHandles) {
+            this._interactionHandles.forEach(handle => {
+                if (handle) handle.remove();
+            });
+            this._interactionHandles = [];
+        }
+
         // Clean up AbortController for goTo operations
         if (this._goToController) {
             this._goToController.abort();
@@ -3513,6 +3522,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     setupInteractionManager = () => {
         if (!this.props.jimuMapView?.view) return;
 
+        // Clean up any previously registered interaction handles (e.g. on remount/re-init)
+        if (this._interactionHandles) {
+            this._interactionHandles.forEach(handle => {
+                if (handle) handle.remove();
+            });
+            this._interactionHandles = [];
+        }
+
         try {
             // Store original quality setting
             const view = this.props.jimuMapView.view as any;
@@ -3565,18 +3582,20 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
                 }
             }, 300); // Longer debounce for smoother transitions
 
-            // Register all interaction events
-            this.props.jimuMapView.view.on("drag", startInteraction);
-            this.props.jimuMapView.view.on("drag", ["end"], endInteraction);
-            this.props.jimuMapView.view.on("mouse-wheel", startInteraction);
-            this.props.jimuMapView.view.on("mouse-wheel", endInteraction);
-            this.props.jimuMapView.view.on("key-down", (event) => {
-                const navKeys = ["+", "-", "_", "=", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-                if (navKeys.includes(event.key)) {
-                    startInteraction();
-                }
-            });
-            this.props.jimuMapView.view.on("key-up", endInteraction);
+            // Register all interaction events and store handles for cleanup
+            this._interactionHandles = [
+                this.props.jimuMapView.view.on("drag", startInteraction),
+                this.props.jimuMapView.view.on("drag", ["end"], endInteraction),
+                this.props.jimuMapView.view.on("mouse-wheel", startInteraction),
+                this.props.jimuMapView.view.on("mouse-wheel", endInteraction),
+                this.props.jimuMapView.view.on("key-down", (event) => {
+                    const navKeys = ["+", "-", "_", "=", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+                    if (navKeys.includes(event.key)) {
+                        startInteraction();
+                    }
+                }),
+                this.props.jimuMapView.view.on("key-up", endInteraction),
+            ];
 
         } catch (err) {
             console.warn("Could not setup interaction manager:", err);
