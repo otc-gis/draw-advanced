@@ -93,6 +93,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 	const updateListenerRef = useRef(null);
 	const createListenerRef = useRef(null);
 	const removalListenerRef = useRef(null);
+	const stationaryHandleRef = useRef<__esri.WatchHandle | null>(null);
 
 	// 🔧 NEW: Guard against CollapsableCheckbox firing onCheckedChange during mount
 	const isInitialMount = useRef(true);
@@ -1853,16 +1854,8 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 				(currentMapView as any).redraw();
 			}
 
-			// Method 2: Toggle layer visibility briefly
-			if (drawLayer && drawLayer.visible !== undefined) {
-				const wasVisible = drawLayer.visible;
-				drawLayer.visible = false;
-				requestAnimationFrame(() => {
-					if (drawLayer) {
-						drawLayer.visible = wasVisible;
-					}
-				});
-			}
+			// Method 2 (visibility toggle) removed — it caused a race condition where
+			// multiple rapid calls would capture wasVisible=false and permanently hide the layer.
 
 			// Method 3: Force layer refresh if available
 			if (drawLayer && typeof (drawLayer as any).refresh === 'function') {
@@ -2330,6 +2323,10 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 			if (createListenerRef.current) {
 				try { createListenerRef.current.remove(); } catch { }
 				createListenerRef.current = null;
+			}
+			if (stationaryHandleRef.current) {
+				try { stationaryHandleRef.current.remove(); } catch { }
+				stationaryHandleRef.current = null;
 			}
 
 			// Also remove via state (defensive)
@@ -3838,7 +3835,22 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 		// Also store in state for useEffect cleanup
 		setUpdateListener(newUpdateListener);
 		setCreateListener(newCreateListener);
-		//console.log('Measurement listeners set up successfully');
+
+		// Refresh draw layer when map comes to rest after pan — prevents TextSymbol labels
+		// from remaining invisible if a prior forceMapRefresh had stale timing.
+		if (stationaryHandleRef.current) {
+			try { stationaryHandleRef.current.remove(); } catch { }
+			stationaryHandleRef.current = null;
+		}
+		stationaryHandleRef.current = sketchViewModel.view.watch('stationary', (isStationary: boolean) => {
+			if (isStationary && drawLayer) {
+				try {
+					if (typeof (drawLayer as any).refresh === 'function') {
+						(drawLayer as any).refresh();
+					}
+				} catch { /* no-op */ }
+			}
+		});
 	};
 
 	const renderEnhancedMeasurementEditingControls = () => {
