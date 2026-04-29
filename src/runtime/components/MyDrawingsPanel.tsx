@@ -3422,6 +3422,18 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
             this._interactionHandles = [];
         }
 
+        // Safety: ensure all measurement labels are visible on unmount,
+        // in case a prior interaction left them hidden
+        if (this.props.graphicsLayer) {
+            try {
+                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
+                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
+                        g.visible = true;
+                    }
+                });
+            } catch { }
+        }
+
         // Clean up AbortController for goTo operations
         if (this._goToController) {
             this._goToController.abort();
@@ -3537,50 +3549,27 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
                 this._originalQuality = view.qualityProfile;
             }
 
-            // More efficient interaction handling
+            // Lower render quality during pan/zoom for smoother interaction.
+            // Labels are NOT hidden — visibility toggling caused measurement text to
+            // permanently disappear when debounced restore failed to fire.
             const startInteraction = () => {
                 if (!this._isInteracting) {
                     this._isInteracting = true;
-
-                    // Lower quality during interaction
                     if (view.qualityProfile !== undefined) {
                         view.qualityProfile = "low";
-                    }
-
-                    // Hide measurement graphics during interaction
-                    if (this.props.graphicsLayer) {
-                        this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                            if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                                g.visible = false;
-                            }
-                        });
                     }
                 }
             };
 
-            // Debounced end interaction with longer delay
             const endInteraction = this.debounce(() => {
                 if (this._isInteracting) {
                     this._isInteracting = false;
-
-                    // Restore original quality
                     if (view.qualityProfile !== undefined) {
                         view.qualityProfile = this._originalQuality;
                     }
-
-                    // Show hidden graphics
-                    if (this.props.graphicsLayer) {
-                        this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                            if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                                g.visible = true;
-                            }
-                        });
-                    }
-
-                    // Force a refresh after a short delay
                     setTimeout(() => this.forceMapRefresh(), 250);
                 }
-            }, 300); // Longer debounce for smoother transitions
+            }, 300);
 
             // Register all interaction events and store handles for cleanup
             this._interactionHandles = [
@@ -3608,19 +3597,8 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
         try {
             const view = this.props.jimuMapView?.view as any;
-
-            // Lower rendering quality for smoother interaction
             if (view?.qualityProfile !== undefined) {
                 view.qualityProfile = "low";
-            }
-
-            // Optionally hide graphics like labels during interaction
-            if (this.props.graphicsLayer) {
-                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                        g.visible = false;
-                    }
-                });
             }
         } catch (err) {
             console.warn("Error in interaction start handler:", err);
@@ -3663,18 +3641,8 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
         try {
             const view = this.props.jimuMapView?.view as any;
 
-            // Restore rendering quality
             if (view?.qualityProfile !== undefined && this._originalQuality) {
                 view.qualityProfile = this._originalQuality;
-            }
-
-            // Restore hidden graphics
-            if (this.props.graphicsLayer) {
-                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                        g.visible = true;
-                    }
-                });
             }
 
             const refresh = () => this.forceMapRefresh();
