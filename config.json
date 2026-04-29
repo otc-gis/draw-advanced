@@ -8,5 +8,7 @@
   "userDistances": [],
   "defaultDistance": 0,
   "userAreas": [],
-  "defaultArea": 0
+  "defaultArea": 0,
+  "defaultSymbolColor": "#007ac2",
+  "measurementsEnabledByDefault": true
 }

@@ -35,6 +35,7 @@ import { InputUnit } from 'jimu-ui/advanced/style-setting-components';
 import { Icon } from 'jimu-ui';
 
 import { TextStyleEditor } from './TextStyleEditor';
+import { UndoManager } from '../lib/undo-manager';
 
 import { Alert } from 'jimu-ui';
 import * as projection from 'esri/geometry/projection';
@@ -83,6 +84,7 @@ interface MyDrawingsPanelProps {
     isActiveTab: boolean;
     onMeasurementSystemControl?: (enabled: boolean) => void;
     onClearSelectionOverlays?: () => void;
+    undoManager?: UndoManager; // Global undo/redo manager
 }
 
 interface MyDrawingsPanelState {
@@ -183,6 +185,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     private _measurementWasEnabled: boolean = false;
     private _originalQuality: string = 'high';
     private _isInteracting: boolean = false;
+    private _interactionHandles: __esri.Handle[] = [];
     private processedMeasurementGraphics = new Set<string>()
     private projectGeometryToWGS84 = async (geometry: __esri.Geometry): Promise<__esri.Geometry | null> => {
         try {
@@ -2158,6 +2161,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
         try {
             //console.log(`Finishing deletion of: ${graphicToDelete.attributes?.name || 'unnamed'}`);
 
+            // Record undo operation BEFORE removing
+            if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+                this.props.undoManager.recordRemove(
+                    graphicToDelete,
+                    `Remove ${graphicToDelete.attributes?.name || 'graphic'}`
+                );
+            }
+
             // Mark that we're about to update the graphics layer
             this.ignoreNextGraphicsUpdate = true;
 
@@ -2413,6 +2424,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     private continueDeleteGraphic = (index: number, graphicToDelete: ExtendedGraphic) => {
         try {
             //console.log(`➡️ Continuing deletion after SketchViewModel cancel`);
+
+            // Record undo operation BEFORE removing
+            if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+                this.props.undoManager.recordRemove(
+                    graphicToDelete,
+                    `Remove ${graphicToDelete.attributes?.name || 'graphic'}`
+                );
+            }
 
             // 🔧 STEP 1: Remove attached buffer IMMEDIATELY (before anything else)
             if (graphicToDelete.bufferGraphic) {
@@ -3395,6 +3414,26 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
             this._savePositionTimeout = null;
         }
 
+        // Clean up interaction handlers (drag/mouse-wheel/key listeners on the view)
+        if (this._interactionHandles) {
+            this._interactionHandles.forEach(handle => {
+                if (handle) handle.remove();
+            });
+            this._interactionHandles = [];
+        }
+
+        // Safety: ensure all measurement labels are visible on unmount,
+        // in case a prior interaction left them hidden
+        if (this.props.graphicsLayer) {
+            try {
+                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
+                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
+                        g.visible = true;
+                    }
+                });
+            } catch { }
+        }
+
         // Clean up AbortController for goTo operations
         if (this._goToController) {
             this._goToController.abort();
@@ -3495,6 +3534,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
     setupInteractionManager = () => {
         if (!this.props.jimuMapView?.view) return;
 
+        // Clean up any previously registered interaction handles (e.g. on remount/re-init)
+        if (this._interactionHandles) {
+            this._interactionHandles.forEach(handle => {
+                if (handle) handle.remove();
+            });
+            this._interactionHandles = [];
+        }
+
         try {
             // Store original quality setting
             const view = this.props.jimuMapView.view as any;
@@ -3502,63 +3549,42 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
                 this._originalQuality = view.qualityProfile;
             }
 
-            // More efficient interaction handling
+            // Lower render quality during pan/zoom for smoother interaction.
+            // Labels are NOT hidden — visibility toggling caused measurement text to
+            // permanently disappear when debounced restore failed to fire.
             const startInteraction = () => {
                 if (!this._isInteracting) {
                     this._isInteracting = true;
-
-                    // Lower quality during interaction
                     if (view.qualityProfile !== undefined) {
                         view.qualityProfile = "low";
-                    }
-
-                    // Hide measurement graphics during interaction
-                    if (this.props.graphicsLayer) {
-                        this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                            if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                                g.visible = false;
-                            }
-                        });
                     }
                 }
             };
 
-            // Debounced end interaction with longer delay
             const endInteraction = this.debounce(() => {
                 if (this._isInteracting) {
                     this._isInteracting = false;
-
-                    // Restore original quality
                     if (view.qualityProfile !== undefined) {
                         view.qualityProfile = this._originalQuality;
                     }
-
-                    // Show hidden graphics
-                    if (this.props.graphicsLayer) {
-                        this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                            if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                                g.visible = true;
-                            }
-                        });
-                    }
-
-                    // Force a refresh after a short delay
                     setTimeout(() => this.forceMapRefresh(), 250);
                 }
-            }, 300); // Longer debounce for smoother transitions
+            }, 300);
 
-            // Register all interaction events
-            this.props.jimuMapView.view.on("drag", startInteraction);
-            this.props.jimuMapView.view.on("drag", ["end"], endInteraction);
-            this.props.jimuMapView.view.on("mouse-wheel", startInteraction);
-            this.props.jimuMapView.view.on("mouse-wheel", endInteraction);
-            this.props.jimuMapView.view.on("key-down", (event) => {
-                const navKeys = ["+", "-", "_", "=", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-                if (navKeys.includes(event.key)) {
-                    startInteraction();
-                }
-            });
-            this.props.jimuMapView.view.on("key-up", endInteraction);
+            // Register all interaction events and store handles for cleanup
+            this._interactionHandles = [
+                this.props.jimuMapView.view.on("drag", startInteraction),
+                this.props.jimuMapView.view.on("drag", ["end"], endInteraction),
+                this.props.jimuMapView.view.on("mouse-wheel", startInteraction),
+                this.props.jimuMapView.view.on("mouse-wheel", endInteraction),
+                this.props.jimuMapView.view.on("key-down", (event) => {
+                    const navKeys = ["+", "-", "_", "=", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+                    if (navKeys.includes(event.key)) {
+                        startInteraction();
+                    }
+                }),
+                this.props.jimuMapView.view.on("key-up", endInteraction),
+            ];
 
         } catch (err) {
             console.warn("Could not setup interaction manager:", err);
@@ -3571,19 +3597,8 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
         try {
             const view = this.props.jimuMapView?.view as any;
-
-            // Lower rendering quality for smoother interaction
             if (view?.qualityProfile !== undefined) {
                 view.qualityProfile = "low";
-            }
-
-            // Optionally hide graphics like labels during interaction
-            if (this.props.graphicsLayer) {
-                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                        g.visible = false;
-                    }
-                });
             }
         } catch (err) {
             console.warn("Error in interaction start handler:", err);
@@ -3626,18 +3641,8 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
         try {
             const view = this.props.jimuMapView?.view as any;
 
-            // Restore rendering quality
             if (view?.qualityProfile !== undefined && this._originalQuality) {
                 view.qualityProfile = this._originalQuality;
-            }
-
-            // Restore hidden graphics
-            if (this.props.graphicsLayer) {
-                this.props.graphicsLayer.graphics.forEach((g: __esri.Graphic) => {
-                    if (g.attributes?.isMeasurementLabel || g.attributes?.hideDuringInteraction) {
-                        g.visible = true;
-                    }
-                });
             }
 
             const refresh = () => this.forceMapRefresh();
@@ -5375,6 +5380,14 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
     performClearAll = () => {
         //console.log(`🗑️ Starting clear all operation for ${this.state.drawings.length} drawings`);
+
+        // Record clear all operation for undo BEFORE removing
+        if (this.props.undoManager && !this.props.undoManager.isPerformingUndoRedo()) {
+            const allGraphics = this.props.graphicsLayer?.graphics?.toArray() || [];
+            if (allGraphics.length > 0) {
+                this.props.undoManager.recordClearAll(allGraphics, 'Clear all drawings');
+            }
+        }
 
         // ✅ Capture original measurement state (proxy = any measurement labels present)
         this._measurementWasEnabled = false;

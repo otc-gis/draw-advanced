@@ -278,6 +278,29 @@ export const BufferControls: React.FC<BufferControlsProps> = ({ jimuMapView, ske
         return () => { try { handle.remove(); } catch { } };
     }, [sketchViewModel, bufferEnabled, bufferDistance, bufferUnit]);
 
+    // Listen for custom graphic creation events (e.g., from segment tool which bypasses SketchViewModel.create)
+    useEffect(() => {
+        const handleGraphicCreated = (event: Event) => {
+            const customEvent = event as CustomEvent;
+            if (customEvent.detail?.graphic && bufferEnabled) {
+                const g = asExtended(customEvent.detail.graphic);
+                if (g?.geometry) {
+                    setTimeout(async () => {
+                        try {
+                            await createOrUpdateBufferFor(g, bufferDistance, bufferUnit);
+                            triggerSave();
+                        } catch (e) { console.error('Auto buffer on graphicCreated failed', e); }
+                    }, 100);
+                }
+            }
+        };
+
+        window.addEventListener('graphicCreated', handleGraphicCreated as EventListener);
+        return () => {
+            window.removeEventListener('graphicCreated', handleGraphicCreated as EventListener);
+        };
+    }, [bufferEnabled, bufferDistance, bufferUnit]);
+
     // --- button handlers (selected only) ---
     const handleUpdateBuffer = async () => {
         if (!bufferEnabled) return;

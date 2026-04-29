@@ -1,4 +1,4 @@
-﻿/** @jsx jsx */
+/** @jsx jsx */
 import { React, AllWidgetProps, jsx, WidgetState } from 'jimu-core';
 import { useEffect, useRef, useState } from 'react';
 import { IMConfig, DrawMode } from '../config';
@@ -14,6 +14,7 @@ import { CloseOutlined } from 'jimu-icons/outlined/editor/close';
 import SettingOutlined from 'jimu-icons/svg/outlined/application/setting.svg'
 import { JimuMapView, JimuMapViewComponent } from 'jimu-arcgis';
 import { getStyle } from './lib/style';
+import { UndoManager, OperationType } from './lib/undo-manager';
 import defMessages from './translations/default';
 import SketchViewModel from 'esri/widgets/Sketch/SketchViewModel';
 import { SymbolSelector, JimuSymbolType } from 'jimu-ui/advanced/map';
@@ -36,10 +37,12 @@ import { Tabs, Tab } from 'jimu-ui';
 import SimpleLineSymbol from 'esri/symbols/SimpleLineSymbol';
 import SimpleFillSymbol from 'esri/symbols/SimpleFillSymbol';
 import SimpleMarkerSymbol from 'esri/symbols/SimpleMarkerSymbol';
+import Polyline from 'esri/geometry/Polyline';
 
 const pinIcon = require('./assets/pin.svg');
 const curveIcon = require('./assets/curve.svg');
 const lineIcon = require('./assets/polygonal.svg');
+const segmentIcon = require('./assets/line.svg');
 const rectIcon = require('./assets/rectangle.svg');
 const polyIcon = require('./assets/polygon.svg');
 const freePolyIcon = require('./assets/irregular.svg');
@@ -58,6 +61,7 @@ interface States {
 	graphics?: any[];
 	pointBtnActive: boolean;
 	lineBtnActive: boolean;
+	segmentBtnActive: boolean;
 	flineBtnActive: boolean;
 	rectBtnActive: boolean;
 	polygonBtnActive: boolean;
@@ -73,7 +77,7 @@ interface States {
 	currentSymbolType: JimuSymbolType;
 	currentTextSymbol: TextSymbol;
 	drawGLLengthcheck: boolean;
-	currentTool: 'point' | 'polyline' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '';
+	currentTool: 'point' | 'polyline' | 'segment' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '';
 	clearBtnTitle: string;
 	canUndo: boolean;
 	canRedo: boolean;
@@ -120,6 +124,8 @@ interface States {
 	arrowPosition: 'start' | 'end' | 'both';
 	arrowSize: number;
 	measurementCheckboxOn: boolean;
+	segmentDragStart: __esri.Point | null;
+	segmentPreviewGraphic: __esri.Graphic | null;
 }
 interface ScrollIndicatorProps {
 	children: React.ReactNode;
@@ -255,8 +261,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	
 	private _selectionEpoch = 0;
 	private _measurementWasEnabled: boolean = false;
+	private undoManager: UndoManager = new UndoManager(50);
 	private _measurementUpdateTimeout: any = null;
 	private _activeMeasurementUpdateTimeout: any = null;
+	private _segmentPointerDownHandle: __esri.Handle = null;
+	private _segmentPointerMoveHandle: __esri.Handle = null;
+	private _segmentPointerUpHandle: __esri.Handle = null;
+	private _segmentDragHandle: __esri.Handle = null;
 	private _positionWatchers: { [key: string]: __esri.WatchHandle } = {};
 	private handleTabChange = (nextTab: 'draw' | 'mydrawings') => {
 		if (nextTab === 'mydrawings') {
@@ -289,6 +300,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// Clear all drawing tool states
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -402,7 +414,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						>
 							<span className='icon-btn-sizer'>
 								<div className="justify-content-center align-items-center symbol-wapper outer-preview-btn d-flex">
-									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item">
+									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item" style={{ position: 'relative' }}>
 										<span className='text-symbol-span' style={{
 											color: fontColor,
 											fontSize: `${fontSize}px`,
@@ -410,21 +422,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 											fontStyle,
 											fontFamily: currentTextSymbol.font.family,
 											textDecoration: fontDecoration,
-											zIndex: 100,
-											WebkitTransform: `rotate(${fontRotation}deg)`
-										}}>
-											{currentTextSymbol.text}
-										</span>
-										<span style={{
-											color: fontColor,
-											fontSize: `${fontSize}px`,
-											WebkitTextStroke: fontHalo,
-											fontWeight,
-											fontStyle,
-											fontFamily: currentTextSymbol.font.family,
-											textDecoration: fontDecoration,
-											position: 'absolute',
-											WebkitTransform: `rotate(${fontRotation}deg)`
+											WebkitTransform: `rotate(${fontRotation}deg)`,
+											WebkitTextStroke: fontHalo
 										}}>
 											{currentTextSymbol.text}
 										</span>
@@ -1069,6 +1068,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			graphics: [],
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -1080,7 +1080,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			currentSymbolType: null,
 			currentTextSymbol: new TextSymbol({
 				verticalAlignment: 'middle',
-				font: { family: 'Arial' },
+				font: { family: 'Arial', size: 12 }, // FONT SIZE
 				text: 'Text'
 			}),
 			undoBtnActive: false,
@@ -1089,12 +1089,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			drawGLLengthcheck: false,
 			currentTool: '',
 			clearBtnTitle: this.nls('drawClear'),
-			canUndo: true,
-			canRedo: true,
+			canUndo: false,
+			canRedo: false,
 			showTextPreview: false,
 			textSymPreviewText: 'Text',
 			fontColor: 'rgba(0,0,0,1)',
-			fontSize: `${new TextSymbol().font.size ?? 14}`,
+			fontSize: `${new TextSymbol().font.size ?? 12}`, // FONT SIZE
 			fontHaloSize: 1,
 			fontHaloColor: 'rgba(255,255,255,1)',
 			fontHaloEnabled: false,
@@ -1134,7 +1134,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			arrowEnabled: false,
 			arrowPosition: 'end',
 			arrowSize: 24,
-			measurementCheckboxOn: true
+			measurementCheckboxOn: this.props.config.measurementsEnabledByDefault !== false,
+			segmentDragStart: null,
+			segmentPreviewGraphic: null
 		};
 		this.creationMode = this.props.config.creationMode || DrawMode.SINGLE;
 	}
@@ -1148,14 +1150,30 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		this.drawLayer = new GraphicsLayer({
 			id: 'DrawGL',
 			listMode: this.props.config.listMode ? 'show' : 'hide',
-			title: this.props.config.title
+			title: this.props.config.title,
+			visible: true
 		});
 
 		// Initialize drawing map for graphic tracking
 		this._drawingMap = new Map();
 
+		// Initialize UndoManager with the draw layer
+		this.undoManager.setLayer(this.drawLayer);
+		this.undoManager.setStateChangeCallback((canUndo, canRedo) => {
+			this.setState({ canUndo, canRedo });
+		});
+
 		// Listen for save events from BufferControls
 		window.addEventListener('saveDrawingsToStorage', this.handleSaveEvent);
+
+		// Add global ESC key listener as fallback for Case 1 & Case 2
+		this.handleGlobalKeyDown = (event) => {
+			if (event.key === 'Escape' || event.key === 'Esc') {
+				// Deactivate any active drawing tool when ESC is pressed
+				this.setDrawToolBtnState('');
+			}
+		};
+		window.addEventListener('keydown', this.handleGlobalKeyDown);
 	}
 
 	// Add this new method to handle save events
@@ -1263,13 +1281,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				if (!isWidgetControlled) {
 					// For uncontrolled widgets, restore popups when not in drawing mode
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
 					// Check if drawing state changed from active to inactive
 					const wasDrawingActive = prevState.pointBtnActive || prevState.lineBtnActive ||
-						prevState.flineBtnActive || prevState.rectBtnActive ||
+						prevState.segmentBtnActive || prevState.flineBtnActive || prevState.rectBtnActive ||
 						prevState.polygonBtnActive || prevState.fpolygonBtnActive ||
 						prevState.circleBtnActive || prevState.textBtnActive;
 
@@ -1329,6 +1347,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}
 
 	componentWillUnmount() {
+		// Clean up global ESC key listener
+		if (this.handleGlobalKeyDown) {
+			window.removeEventListener('keydown', this.handleGlobalKeyDown);
+		}
+
+		// Clean up segment drag handlers
+		this.cleanupSegmentDragHandlers();
+
 		// Clean up measurement update timeouts
 		if (this._measurementUpdateTimeout) {
 			clearTimeout(this._measurementUpdateTimeout);
@@ -1473,7 +1499,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 			// Only disable popups immediately if widget is controlled and opened, or if a drawing tool is active
 			const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-				this.state.flineBtnActive || this.state.rectBtnActive ||
+				this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 				this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 				this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1519,10 +1545,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				const dLayer: GraphicsLayer = map.findLayerById('DrawGL') as GraphicsLayer;
 				if (dLayer) {
 					this.drawLayer = dLayer;
+					// Ensure layer is visible
+					this.drawLayer.visible = true;
 					if (this.drawLayer.graphics.length > 0) this.setState({ drawGLLengthcheck: true });
 				} else {
 					map.add(this.drawLayer);
 				}
+			}
+
+			// Always ensure draw layer is visible
+			if (this.drawLayer) {
+				this.drawLayer.visible = true;
 			}
 
 			this.drawLayer.graphics.watch('length', (len) => {
@@ -1570,6 +1603,50 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 				this.sketchViewModel.on('create', this.svmGraCreate);
 				this.sketchViewModel.on('update', this.svmGraUpdate);
+
+				// Add ESC key listener to the view to handle Case 1: Tool selected, nothing placed
+				try {
+					view.on('key-down', (event) => {
+						if (event.key === 'Escape' || event.key === 'Esc') {
+							// Force deactivate any active drawing tool when ESC is pressed
+							this.setDrawToolBtnState('');
+						}
+					});
+				} catch (error) {
+					// Silently fail if ESC listener can't be attached
+				}
+
+				// Apply default symbol color from builder configuration
+				const defaultColor = this.props.config.defaultSymbolColor;
+				if (defaultColor) {
+					const color = new Color(defaultColor);
+
+					// Update point symbol
+					const pointSym = this.sketchViewModel.pointSymbol as __esri.SimpleMarkerSymbol;
+					if (pointSym) {
+						pointSym.color = color;
+						this.sketchViewModel.pointSymbol = pointSym;
+					}
+
+					// Update polyline symbol
+					const lineSym = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+					if (lineSym) {
+						lineSym.color = color;
+						this.sketchViewModel.polylineSymbol = lineSym;
+					}
+
+					// Update polygon symbol
+					const fillSym = this.sketchViewModel.polygonSymbol as __esri.SimpleFillSymbol;
+					if (fillSym) {
+						const fillColor = color.clone();
+						fillColor.a = 0.25;
+						fillSym.color = fillColor;
+						if (fillSym.outline) {
+							fillSym.outline.color = color;
+						}
+						this.sketchViewModel.polygonSymbol = fillSym;
+					}
+				}
 
 				//console.log('✅ SketchViewModel fully initialized and ready');
 			} catch (error) {
@@ -1634,7 +1711,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 					// Check if drawing tools are active - if so, skip measurement handling
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1679,7 +1756,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 					// Check drawing state first to avoid conflicts
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1867,7 +1944,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				if (this.sketchViewModel && this.sketchViewModel.view) {
 					// Check if drawing tools are active before enabling
 					const isDrawingActive = this.state.pointBtnActive || this.state.lineBtnActive ||
-						this.state.flineBtnActive || this.state.rectBtnActive ||
+						this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 						this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 						this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -1929,6 +2006,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		// Cancel any active operations before starting a new one
 		try {
 			this.sketchViewModel.cancel();
+			// Update undo/redo state after cancel (cancel clears SVM's stack, but UndoManager persists)
+			this.setState({
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 		} catch (error) {
 			console.warn('Error canceling sketch operation:', error);
 			return;
@@ -2365,6 +2447,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				g.attributes.name = `${this.state.currentTool} ${idx}`;
 			} catch { /* best effort */ }
 
+			// ---- 5.5) Record operation for global undo ----
+			try {
+				if (!this.undoManager.isPerformingUndoRedo()) {
+					this.undoManager.recordAdd(g, `Add ${g.attributes?.name || this.state.currentTool}`);
+				}
+			} catch (e) {
+				console.warn('Error recording undo operation:', e);
+			}
+
 			// ---- 6) Persist drawings (deferred a tick) ----
 			setTimeout(() => {
 				try {
@@ -2415,8 +2506,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						break;
 				}
 			} else if (this.creationMode === 'single') {
-				// For single mode: if tool was text, we already set symbol; now exit draw mode
-				this.setDrawToolBtnState(null);
+				// For single mode: exit draw mode, but NOT for text - text needs the popper to stay open
+				// The text tool will exit draw mode when the user presses Enter or closes the popper
+				if (this.state.currentTool !== 'text') {
+					this.setDrawToolBtnState(null);
+				}
 			}
 
 			// ---- 8) Optional: light refresh to ensure visibility in edge cases ----
@@ -2426,6 +2520,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						(this.drawLayer as any).refresh();
 					}
 				} catch { /* no-op */ }
+			});
+
+			// ---- 9) Update undo/redo state after graphic creation ----
+			this.setState({
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
 			});
 		} catch (err) {
 			console.error('Error in svmGraCreate:', err);
@@ -2441,9 +2541,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			}
 
 			// Update undo/redo availability in state
+			// Use SketchViewModel's state during active drawing (for vertex-level undo)
+			// Otherwise use UndoManager's state
+			const svmIsActive = this.sketchViewModel.state === 'active';
 			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
+				canUndo: svmIsActive ? this.sketchViewModel.canUndo() : this.undoManager.canUndo(),
+				canRedo: svmIsActive ? this.sketchViewModel.canRedo() : this.undoManager.canRedo()
 			});
 
 			if (evt.state === 'start') {
@@ -2619,8 +2722,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						}
 					}
 				}
-			} else if (evt.state === 'complete' || evt.state === 'cancel') {
-				// When editing is complete or cancelled, reset states and clear selection overlays
+			} else if (evt.state === 'complete') {
+				// When editing is complete, reset states and clear selection overlays
 				this.setState({
 					graphics: null,
 					clearBtnTitle: this.nls('drawClear'),
@@ -2640,7 +2743,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						});
 					}
 				} catch (e) {
-					console.warn('Error clearing selection overlays on update complete/cancel:', e);
+					console.warn('Error clearing selection overlays on update complete:', e);
 				}
 
 				// ADDITION: Ensure arrows are preserved after editing completion
@@ -2667,6 +2770,48 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 							}
 						}
 					}
+				}
+			} else if (evt.state === 'cancel') {
+				// When editing is cancelled, reset all drawing tool states
+				this.setState({
+					graphics: null,
+					clearBtnTitle: this.nls('drawClear'),
+					rotationMode: false,
+					pointBtnActive: false,
+					lineBtnActive: false,
+					segmentBtnActive: false,
+					flineBtnActive: false,
+					rectBtnActive: false,
+					polygonBtnActive: false,
+					fpolygonBtnActive: false,
+					circleBtnActive: false,
+					textBtnActive: false,
+					currentTool: '',
+					showSymPreview: false,
+					showTextPreview: false,
+					currentSymbol: null,
+					currentSymbolType: null,
+					currentTextSymbol: new TextSymbol({
+						verticalAlignment: 'middle',
+						font: { family: 'Arial', size: 12 }, // FONT SIZE
+						text: 'Text'
+					})
+				});
+
+				// Clear all selection overlays (orange boxes)
+				try {
+					if (this.drawLayer) {
+						this.drawLayer.graphics.toArray().forEach((g: any) => {
+							if (g._selectionOverlay) {
+								try {
+									this.drawLayer.remove(g._selectionOverlay);
+								} catch { }
+								g._selectionOverlay = null;
+							}
+						});
+					}
+				} catch (e) {
+					console.warn('Error clearing selection overlays on update cancel:', e);
 				}
 			}
 		} catch (error) {
@@ -2713,6 +2858,223 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			let colorPickerBlocks = document.getElementsByClassName('color-picker-block');
 			Array.from(colorPickerBlocks).forEach((ele: HTMLElement) => {
 				ele.addEventListener('click', e => { this.onColorPickerToggle(e) });
+			});
+		}
+	}
+
+	// ---- Segment Tool: Click-and-Drag Line Segment ----
+	setupSegmentDragHandlers = () => {
+		const view = this.sketchViewModel?.view;
+		if (!view) return;
+
+		// Clean up any existing handlers first
+		this.cleanupSegmentDragHandlers();
+
+		// Intercept drag events to prevent map panning while segment tool is active
+		this._segmentDragHandle = view.on('drag', (evt) => {
+			if (this.state.currentTool === 'segment') {
+				evt.stopPropagation();
+			}
+		});
+
+		// Pointer down: start the line segment
+		this._segmentPointerDownHandle = view.on('pointer-down', (evt) => {
+			if (this.state.currentTool !== 'segment') return;
+
+			// Stop the event from triggering map pan
+			evt.stopPropagation();
+
+			// Convert screen point to map point
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			this.setState({ segmentDragStart: mapPoint });
+		});
+
+		// Pointer move: update preview line while dragging
+		this._segmentPointerMoveHandle = view.on('pointer-move', (evt) => {
+			if (this.state.currentTool !== 'segment' || !this.state.segmentDragStart) return;
+
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			// Remove old preview graphic with error handling
+			if (this.state.segmentPreviewGraphic) {
+				try {
+					if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
+						this.drawLayer.remove(this.state.segmentPreviewGraphic);
+					}
+				} catch (e) {
+					console.warn('Error removing preview graphic in pointer-move:', e);
+				}
+			}
+
+			// Create preview line
+			const polyline = new Polyline({
+				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
+				[mapPoint.x, mapPoint.y]]],
+				spatialReference: view.spatialReference
+			});
+
+			const previewSymbol = (this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol).clone();
+			// Make preview slightly transparent
+			if (previewSymbol.color) {
+				previewSymbol.color.a = 0.6;
+			}
+
+			const previewGraphic = new Graphic({
+				geometry: polyline,
+				symbol: previewSymbol,
+				attributes: { isPreview: true, hideFromList: true }
+			});
+
+			this.drawLayer.add(previewGraphic);
+			this.setState({ segmentPreviewGraphic: previewGraphic });
+		});
+
+		// Pointer up: finalize the line segment
+		this._segmentPointerUpHandle = view.on('pointer-up', async (evt) => {
+			if (this.state.currentTool !== 'segment' || !this.state.segmentDragStart) return;
+
+			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
+			if (!mapPoint) return;
+
+			// Remove preview graphic with error handling - capture reference before async operations
+			const previewToRemove = this.state.segmentPreviewGraphic;
+			if (previewToRemove) {
+				try {
+					if (this.drawLayer.graphics.includes(previewToRemove)) {
+						this.drawLayer.remove(previewToRemove);
+					}
+				} catch (e) {
+					console.warn('Error removing preview graphic in pointer-up:', e);
+				}
+				// Immediately clear state reference to prevent race conditions
+				this.setState({ segmentPreviewGraphic: null });
+			}
+
+			// Create final line segment
+			const polyline = new Polyline({
+				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
+				[mapPoint.x, mapPoint.y]]],
+				spatialReference: view.spatialReference
+			});
+
+			// Get the current symbol (with arrows if enabled)
+			let finalSymbol = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+			if (this.state.arrowEnabled && finalSymbol?.type === 'simple-line') {
+				try {
+					finalSymbol = this.createLineSymbolWithBuiltInArrows(
+						finalSymbol,
+						this.state.arrowPosition,
+						this.state.arrowSize
+					);
+				} catch (error) {
+					console.warn('Error applying arrows to segment:', error);
+				}
+			}
+
+			const lineGraphic = new Graphic({
+				geometry: polyline,
+				symbol: finalSymbol.clone(),
+				attributes: {
+					uniqueId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+					isDrawing: true,
+					hideFromList: false,
+					drawMode: 'segment',
+					createdDate: Date.now(),
+					name: `segment ${this.drawLayer.graphics.length + 1}`
+				},
+				visible: true
+			});
+
+			this.drawLayer.add(lineGraphic);
+
+			// Record undo operation for segment drawing
+			if (!this.undoManager.isPerformingUndoRedo()) {
+				this.undoManager.recordAdd(lineGraphic, `Add ${lineGraphic.attributes?.name || 'segment'}`);
+			}
+
+			// Update measurements if enabled (check both widget state and Measure component state)
+			if (this.measureRef?.current) {
+				const measureEnabled = this.measureRef.current.isMeasurementEnabled?.() || this.state.measurementCheckboxOn;
+				if (measureEnabled) {
+					try {
+						await this.measureRef.current.updateMeasurementsForGraphic(lineGraphic);
+					} catch (error) {
+						console.warn('Error updating measurements for segment:', error);
+					}
+				}
+			}
+
+			// Notify BufferControls that a new graphic was created (segment tool bypasses SketchViewModel.create)
+			window.dispatchEvent(new CustomEvent('graphicCreated', {
+				detail: { graphic: lineGraphic }
+			}));
+
+			// Reset drag state and update undo/redo state
+			this.setState({
+				segmentDragStart: null,
+				segmentPreviewGraphic: null,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
+
+			// In single mode, deactivate the tool after drawing
+			if (this.creationMode === DrawMode.SINGLE) {
+				this.setDrawToolBtnState('');
+			}
+		});
+	}
+
+	cleanupSegmentDragHandlers = () => {
+		// Remove preview graphic if exists with improved error handling
+		if (this.state?.segmentPreviewGraphic && this.drawLayer) {
+			try {
+				if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
+					this.drawLayer.remove(this.state.segmentPreviewGraphic);
+				}
+			} catch (e) { /* no-op */ }
+		}
+
+		// Defensive cleanup: remove any orphaned preview graphics from the layer
+		if (this.drawLayer?.graphics) {
+			try {
+				const previewGraphics = this.drawLayer.graphics.filter(
+					(g: __esri.Graphic) => g.attributes?.isPreview === true
+				).toArray();
+
+				previewGraphics.forEach((g: __esri.Graphic) => {
+					try {
+						this.drawLayer.remove(g);
+					} catch (e) { /* no-op */ }
+				});
+			} catch (e) { /* no-op */ }
+		}
+
+		// Remove event handles
+		if (this._segmentDragHandle) {
+			this._segmentDragHandle.remove();
+			this._segmentDragHandle = null;
+		}
+		if (this._segmentPointerDownHandle) {
+			this._segmentPointerDownHandle.remove();
+			this._segmentPointerDownHandle = null;
+		}
+		if (this._segmentPointerMoveHandle) {
+			this._segmentPointerMoveHandle.remove();
+			this._segmentPointerMoveHandle = null;
+		}
+		if (this._segmentPointerUpHandle) {
+			this._segmentPointerUpHandle.remove();
+			this._segmentPointerUpHandle = null;
+		}
+
+		// Reset state
+		if (this.state?.segmentDragStart || this.state?.segmentPreviewGraphic) {
+			this.setState({
+				segmentDragStart: null,
+				segmentPreviewGraphic: null
 			});
 		}
 	}
@@ -2799,6 +3161,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		try {
 			if (this.state.graphics && this.state.graphics.length) {
+				// Record batch remove operation for undo BEFORE removing
+				try {
+					if (!this.undoManager.isPerformingUndoRedo()) {
+						this.undoManager.recordBatchRemove(
+							this.state.graphics,
+							`Remove ${this.state.graphics.length} selected drawing(s)`
+						);
+					}
+				} catch (e) {
+					console.warn('Error recording batch remove for undo:', e);
+				}
+
 				// Remove any associated measurements, buffers, and attached buffers before deleting the drawing
 				this.state.graphics.forEach((gra: Graphic) => {
 					try {
@@ -2854,6 +3228,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// If clearing all graphics, also remove all buffers and clean up watchers
 			const allGraphics = this.drawLayer.graphics.toArray();
 
+			// Record clear all operation for undo BEFORE removing
+			try {
+				if (!this.undoManager.isPerformingUndoRedo() && allGraphics.length > 0) {
+					this.undoManager.recordClearAll(allGraphics, 'Clear all drawings');
+				}
+			} catch (e) {
+				console.warn('Error recording clear all for undo:', e);
+			}
+
 			// 🔧 ENHANCED: Remove ALL buffer types when clearing all
 			const allBuffers = allGraphics.filter(g =>
 				g.attributes?.isBuffer ||
@@ -2897,51 +3280,136 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// BUGFIX: Removed this.sketchViewModel.cancel() to prevent button state mismatch
 			// This was causing the draw tools to become inactive while buttons remained visually selected
 
-			// Close the confirmation dialog
-			this.setState({ confirmDelete: false });
+			// Close the confirmation dialog and update undo/redo state
+			this.setState({
+				confirmDelete: false,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 
 			//console.log(`✅ Widget: Clear all completed with buffer cleanup`);
 
 		} catch (error) {
 			console.error('Error in drawClearBtnClick:', error);
 			// Ensure confirmation dialog is closed even if there's an error
-			this.setState({ confirmDelete: false });
+			this.setState({
+				confirmDelete: false,
+				canUndo: this.undoManager.canUndo(),
+				canRedo: this.undoManager.canRedo()
+			});
 		}
 	};
 
 	drawUndoBtnClick = () => {
-		if (!this.sketchViewModel || !this.sketchViewModel.view) {
-			console.warn('SketchViewModel not available for undo');
-			return;
-		}
-
 		try {
-			if (this.sketchViewModel.canUndo()) {
+			// Clean up any lingering preview graphics before undo
+			this.cleanupPreviewGraphics();
+
+			// First check if SketchViewModel is actively drawing and can undo vertices
+			const svmIsActive = this.sketchViewModel &&
+				this.sketchViewModel.view &&
+				this.sketchViewModel.state === 'active' &&
+				this.sketchViewModel.canUndo();
+
+			if (svmIsActive) {
+				// Use SketchViewModel's undo for vertex-level operations during active drawing
 				this.sketchViewModel.undo();
+				// Update state after SVM undo
+				this.setState({
+					canUndo: this.sketchViewModel.canUndo(),
+					canRedo: this.sketchViewModel.canRedo()
+				});
+				return;
 			}
-			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
-			});
+
+			// Otherwise use the global UndoManager for completed operations
+			if (this.undoManager.canUndo()) {
+				this.undoManager.undo();
+				// Trigger save after undo and update state
+				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+				this.setState({
+					canUndo: this.undoManager.canUndo(),
+					canRedo: this.undoManager.canRedo()
+				});
+			}
 		} catch (error) {
 			console.error('Error in drawUndoBtnClick:', error);
 		}
 	}
 
-	drawRedoBtnClick = () => {
-		if (!this.sketchViewModel || !this.sketchViewModel.view) {
-			console.warn('SketchViewModel not available for redo');
-			return;
-		}
-
+	/**
+	 * Clean up any preview graphics that may be lingering in the draw layer.
+	 * This handles race conditions where undo is pressed during segment drawing.
+	 */
+	cleanupPreviewGraphics = () => {
 		try {
-			if (this.sketchViewModel.canRedo()) {
-				this.sketchViewModel.redo();
+			// Clean up state-tracked preview graphic
+			if (this.state?.segmentPreviewGraphic) {
+				try {
+					if (this.drawLayer?.graphics.includes(this.state.segmentPreviewGraphic)) {
+						this.drawLayer.remove(this.state.segmentPreviewGraphic);
+					}
+				} catch (e) { /* no-op */ }
+				this.setState({ segmentPreviewGraphic: null });
 			}
-			this.setState({
-				canUndo: this.sketchViewModel.canUndo(),
-				canRedo: this.sketchViewModel.canRedo()
-			});
+
+			// Defensive cleanup: remove any graphics with isPreview attribute
+			// This catches orphaned preview graphics that may have been missed
+			if (this.drawLayer?.graphics) {
+				const previewGraphics = this.drawLayer.graphics.filter(
+					(g: __esri.Graphic) => g.attributes?.isPreview === true
+				).toArray();
+
+				previewGraphics.forEach((g: __esri.Graphic) => {
+					try {
+						this.drawLayer.remove(g);
+					} catch (e) {
+						console.warn('Error removing orphaned preview graphic:', e);
+					}
+				});
+			}
+
+			// Also reset drag state if active
+			if (this.state?.segmentDragStart) {
+				this.setState({ segmentDragStart: null });
+			}
+		} catch (error) {
+			console.warn('Error in cleanupPreviewGraphics:', error);
+		}
+	}
+
+	drawRedoBtnClick = () => {
+		try {
+			// Clean up any lingering preview graphics before redo
+			this.cleanupPreviewGraphics();
+
+			// First check if SketchViewModel is actively drawing and can redo vertices
+			const svmIsActive = this.sketchViewModel &&
+				this.sketchViewModel.view &&
+				this.sketchViewModel.state === 'active' &&
+				this.sketchViewModel.canRedo();
+
+			if (svmIsActive) {
+				// Use SketchViewModel's redo for vertex-level operations during active drawing
+				this.sketchViewModel.redo();
+				// Update state after SVM redo
+				this.setState({
+					canUndo: this.sketchViewModel.canUndo(),
+					canRedo: this.sketchViewModel.canRedo()
+				});
+				return;
+			}
+
+			// Otherwise use the global UndoManager for completed operations
+			if (this.undoManager.canRedo()) {
+				this.undoManager.redo();
+				// Trigger save after redo and update state
+				this.handleDrawingsUpdate(this.drawLayer.graphics.toArray());
+				this.setState({
+					canUndo: this.undoManager.canUndo(),
+					canRedo: this.undoManager.canRedo()
+				});
+			}
 		} catch (error) {
 			console.error('Error in drawRedoBtnClick:', error);
 		}
@@ -2957,6 +3425,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	  textHasChanged: true
 	}, ()=>{this.updateSelectedTextGras()});
   }
+
+  handleGlobalKeyDown: (event: KeyboardEvent) => void;
 
   handleTextPopperEnterKey = (evt) => {
 	// Check if Enter key was pressed
@@ -3243,7 +3713,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		// Check if we're exiting all drawing tools for popup restoration
 		const wasInDrawingMode = this.state.pointBtnActive || this.state.lineBtnActive ||
-			this.state.flineBtnActive || this.state.rectBtnActive ||
+			this.state.segmentBtnActive || this.state.flineBtnActive || this.state.rectBtnActive ||
 			this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 			this.state.circleBtnActive || this.state.textBtnActive;
 
@@ -3253,6 +3723,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		const isTogglingOff = (
 			(toolBtn === 'point' && this.state.pointBtnActive) ||
 			(toolBtn === 'polyline' && this.state.lineBtnActive) ||
+			(toolBtn === 'segment' && this.state.segmentBtnActive) ||
 			(toolBtn === 'freepolyline' && this.state.flineBtnActive) ||
 			(toolBtn === 'extent' && this.state.rectBtnActive) ||
 			(toolBtn === 'polygon' && this.state.polygonBtnActive) ||
@@ -3280,6 +3751,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		let cState: Partial<States> = {
 			pointBtnActive: false,
 			lineBtnActive: false,
+			segmentBtnActive: false,
 			flineBtnActive: false,
 			rectBtnActive: false,
 			polygonBtnActive: false,
@@ -3295,10 +3767,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				this.sketchViewModel.cancel();
 			}
 
-			// When exiting text tool, clear all selection overlays (orange boxes)
-			if (isTogglingOff && this.state.textBtnActive) {
-				this.clearSelectionOverlaysInDrawLayer();
-			}
+			// Clean up segment drag handlers if switching away from segment tool
+			this.cleanupSegmentDragHandlers();
 
 			switch (toolBtn) {
 				case 'point':
@@ -3331,6 +3801,34 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					this.sketchViewModel.polylineSymbol = finalSymbol;
 					this.sketchViewModel.create("polyline");
 					cState.lineBtnActive = true;
+					break;
+				}
+
+				case 'segment': {
+					let baseSymbol = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
+					let finalSymbol: __esri.SimpleLineSymbol = baseSymbol;
+
+					// Apply arrows if enabled
+					if (this.state.arrowEnabled && baseSymbol?.type === 'simple-line') {
+						try {
+							finalSymbol = this.createLineSymbolWithBuiltInArrows(
+								baseSymbol,
+								this.state.arrowPosition,
+								this.state.arrowSize
+							);
+						} catch (error) {
+							console.warn('Error creating arrow symbol, using base symbol:', error);
+							finalSymbol = baseSymbol;
+						}
+					}
+
+					cState.currentSymbol = finalSymbol;
+					cState.currentSymbolType = JimuSymbolType.Polyline;
+					this.sketchViewModel.polylineSymbol = finalSymbol;
+
+					// Use custom pointer events for click-and-drag line segment
+					this.setupSegmentDragHandlers();
+					cState.segmentBtnActive = true;
 					break;
 				}
 
@@ -3397,6 +3895,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 				default:
 					// Exiting all drawing tools - cancel is already called above
+					// Clear symbol-related state when exiting drawing mode
+					cState.showSymPreview = false;
+					cState.showTextPreview = false;
+					cState.currentSymbol = null;
+					cState.currentSymbolType = null;
+					cState.currentTextSymbol = new TextSymbol({
+						verticalAlignment: 'middle',
+						font: { family: 'Arial', size: 12 }, // FONT SIZE
+						text: 'Text'
+					});
 					break;
 			}
 		} catch (error) {
@@ -3405,13 +3913,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			cState = {
 				pointBtnActive: false,
 				lineBtnActive: false,
+				segmentBtnActive: false,
 				flineBtnActive: false,
 				rectBtnActive: false,
 				polygonBtnActive: false,
 				fpolygonBtnActive: false,
 				circleBtnActive: false,
 				textBtnActive: false,
-				currentTool: ''
+				currentTool: '',
+				showSymPreview: false,
+				showTextPreview: false,
+				currentSymbol: null,
+				currentSymbolType: null,
+				currentTextSymbol: new TextSymbol({
+					verticalAlignment: 'middle',
+					font: { family: 'Arial', size: 12 }, // FONT SIZE
+					text: 'Text'
+				})
 			};
 		}
 
@@ -3655,6 +4173,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						showAlert={this.showAlert}
 						isActiveTab={this.state.activeTab === 'mydrawings'}
 						onClearSelectionOverlays={this.clearSelectionOverlaysInDrawLayer}
+						undoManager={this.undoManager}
 					/>
 				)}
 			</div>
@@ -3667,7 +4186,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			showSymPreview, showTextPreview, drawGLLengthcheck, canRedo, canUndo,
 			fontColor, fontSize, fontHaloEnabled, fontHaloColor, fontHaloSize, textSymPreviewText,
 			currentSymbol, undoBtnActive, redoBtnActive, clearBtnActive, clearBtnTitle, pointBtnActive,
-			lineBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive, fpolygonBtnActive, circleBtnActive,
+			lineBtnActive, segmentBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive, fpolygonBtnActive, circleBtnActive,
 			textBtnActive, fontHalo, fontWeight, fontDecoration, fontStyle, fontRotation,
 			vAlignBaseBtnActive, vAlignBotBtnActive, vAlignMidBtnActive, vAlignTopBtnActive,
 			textPreviewHeight, hAlignLeftBtnActive, hAlignCenterBtnActive, hAlignRightBtnActive,
@@ -3675,7 +4194,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			fontOpacity, fontHaloOpacity, textHasChanged
 		} = this.state;
 
-		const isDrawingActive = pointBtnActive || lineBtnActive || flineBtnActive ||
+		const isDrawingActive = pointBtnActive || lineBtnActive || segmentBtnActive || flineBtnActive ||
 			rectBtnActive || polygonBtnActive || fpolygonBtnActive || circleBtnActive || textBtnActive;
 
 		return (
@@ -3728,6 +4247,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 									title={this.nls('drawLine')}
 								>
 									<Icon icon={lineIcon} />
+								</Button>
+								<Button
+									size="sm"
+									type="default"
+									color={this.state.segmentBtnActive ? 'primary' : 'default'}
+									active={this.state.segmentBtnActive}
+									onClick={() => this.setDrawToolBtnState('segment')}
+									title={this.nls('drawSegment')}
+								>
+									<Icon icon={segmentIcon} />
 								</Button>
 								<Button
 									size="sm"
@@ -3840,7 +4369,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					{/* Bottom Toolbar */}
 					<div className="drawToolbarBottomDiv">
 					
-						{(canUndo || canRedo) && (
+						{(drawGLLengthcheck || canUndo || canRedo) && (
 							<div className="d-flex gap-2">
 								<Button
 									size="sm"
@@ -3972,7 +4501,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 								backgroundColor: backgroundColorString
 							}}>
 								<div>
-									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item">
+									<div className="w-100 h-100 justify-content-center d-flex align-items-center symbol-item text-symbol-item" style={{ position: 'relative' }}>
 										<span className='text-symbol-span' style={{
 											color: `${this.state.fontColor}`,
 											fontSize: `${this.state.fontSize}px`,
@@ -3980,25 +4509,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 											fontStyle: this.state.fontStyle,
 											fontFamily: this.state.currentTextSymbol.font.family,
 											textDecoration: this.state.fontDecoration,
-											zIndex: 100,
 											WebkitTransform: `rotate(${this.state.fontRotation}deg)`,
 											MozTransition: `rotate(${this.state.fontRotation}deg)`,
-											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`
-										}}>
-											{this.state.textSymPreviewText}
-										</span>
-										<span style={{
-											color: `${this.state.fontColor}`,
-											fontSize: `${this.state.fontSize}px`,
-											WebkitTextStroke: `${this.state.fontHalo}`,
-											fontWeight: this.state.fontWeight === 'normal' ? 'normal' : 'bold',
-											fontStyle: this.state.fontStyle,
-											fontFamily: this.state.currentTextSymbol.font.family,
-											textDecoration: this.state.fontDecoration,
-											position: 'absolute',
-											WebkitTransform: `rotate(${this.state.fontRotation}deg)`,
-											MozTransition: `rotate(${this.state.fontRotation}deg)`,
-											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`
+											filter: `progid:DXImageTransform.Microsoft.BasicImage(rotation=${this.state.fontRotation})`,
+											WebkitTextStroke: `${this.state.fontHalo}`
 										}}>
 											{this.state.textSymPreviewText}
 										</span>
@@ -4309,7 +4823,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			currentSymbol, currentSymbolType, fontOpacity, fontHaloOpacity, textHasChanged,
 			undoBtnActive, redoBtnActive, clearBtnActive, clearBtnTitle, canUndo, canRedo,
 			showSymPreview, showTextPreview, textPreviewisOpen, drawGLLengthcheck, rotationMode,
-			pointBtnActive, lineBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive,
+			pointBtnActive, lineBtnActive, segmentBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive,
 			fpolygonBtnActive, circleBtnActive, textBtnActive, vAlignBaseBtnActive, vAlignTopBtnActive,
 			vAlignMidBtnActive, vAlignBotBtnActive, hAlignLeftBtnActive, hAlignCenterBtnActive,
 			hAlignRightBtnActive, fsBoldBtnActive, fsItalicBtnActive, fsUnderlineBtnActive,
