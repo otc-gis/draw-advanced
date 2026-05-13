@@ -4770,6 +4770,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
                     {toolType === "point" ||
                     toolType === "polyline" ||
                     toolType === "freepolyline" ||
+                    toolType === "segment" ||
                     toolType === "" ||
                     toolType === "text" ? (
                       <></>
@@ -4900,6 +4901,40 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
                         ) : (
                           <></>
                         )}
+                      </div>
+                    ) : (
+                      <></>
+                    )}
+
+                    {toolType === "segment" ? (
+                      <div>
+                        <div className="d-flex justify-content-center w-100">
+                          <Label centric>
+                            <Switch
+                              className="mr-2"
+                              checked={rotateSegments}
+                              onChange={() =>
+                                setRotateSegments(!rotateSegments)
+                              }
+                            />
+                            Rotate Line Segment Labels
+                          </Label>
+                        </div>
+                        <Label
+                          centric
+                          className="d-flex justify-content-center"
+                        >
+                          Decimal Places:
+                          <NumericInput
+                            className="decimalInput ml-2"
+                            size="sm"
+                            max={10}
+                            min={0}
+                            step={1}
+                            value={otherRound}
+                            onChange={(value) => setOtherRound(value)}
+                          />
+                        </Label>
                       </div>
                     ) : (
                       <></>
