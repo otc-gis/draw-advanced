@@ -74,6 +74,7 @@ interface MeasureProps {
 
 interface MeasureRef {
   updateMeasurementsForGraphic: (graphic: ExtendedGraphic) => void;
+  updateLiveMeasurementsForGraphic: (graphic: ExtendedGraphic) => void;
   enableMeasurements: () => void;
   disableMeasurements: () => void;
   refreshAllMeasurements: () => void;
@@ -549,6 +550,10 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
   const isMeasurementLabel = (graphic: any): boolean => {
     if (!graphic) return false;
 
+    if (graphic.attributes?.isPreview) {
+      return false;
+    }
+
     // Primary check: explicit measurement label markers
     if (
       graphic.attributes?.isMeasurementLabel ||
@@ -672,6 +677,8 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
   // More permissive helper function to identify actual user drawings
   const isActualDrawing = (graphic: any): boolean => {
     if (!graphic || !graphic.geometry) return false;
+
+    if (graphic.attributes?.isPreview) return false;
 
     // Skip measurement labels first
     if (isMeasurementLabel(graphic)) return false;
@@ -2636,6 +2643,24 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
       }
     },
 
+    updateLiveMeasurementsForGraphic: (graphic: ExtendedGraphic) => {
+      if (!sketchViewModel || !sketchViewModel.view) {
+        console.warn(
+          "SketchViewModel not available for updateLiveMeasurementsForGraphic",
+        );
+        return;
+      }
+      if (!drawLayer || !isLayerBasicallyValid()) {
+        console.warn(
+          "DrawLayer not available for updateLiveMeasurementsForGraphic",
+        );
+        return;
+      }
+      if (measureEnabledRef.current && graphic && !isMeasurementLabel(graphic)) {
+        _addMeasurementLive(graphic);
+      }
+    },
+
     isMeasurementEnabled: () => !!measureEnabledRef.current,
 
     setMeasurementEnabled: (enabled: boolean) => {
@@ -3373,7 +3398,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
     }
 
     // Safeguard - prevent processing measurement labels
-    if (isMeasurementLabel(graphic)) {
+    if (!graphic?.attributes?.isPreview && isMeasurementLabel(graphic)) {
       return false;
     }
 

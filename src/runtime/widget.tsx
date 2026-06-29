@@ -268,6 +268,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	private _segmentPointerMoveHandle: __esri.Handle = null;
 	private _segmentPointerUpHandle: __esri.Handle = null;
 	private _segmentDragHandle: __esri.Handle = null;
+	private _segmentPreviewGraphic: __esri.Graphic = null;
 	private _positionWatchers: { [key: string]: __esri.WatchHandle } = {};
 	private handleTabChange = (nextTab: 'draw' | 'mydrawings') => {
 		if (nextTab === 'mydrawings') {
@@ -2891,45 +2892,54 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			this.setState({ segmentDragStart: mapPoint });
 		});
 
-		// Pointer move: update preview line while dragging
+		// Pointer move: update one stable preview line while dragging
 		this._segmentPointerMoveHandle = view.on('pointer-move', (evt) => {
 			if (this.state.currentTool !== 'segment' || !this.state.segmentDragStart) return;
 
 			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
 			if (!mapPoint) return;
 
-			// Remove old preview graphic with error handling
-			if (this.state.segmentPreviewGraphic) {
-				try {
-					if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
-						this.drawLayer.remove(this.state.segmentPreviewGraphic);
-					}
-				} catch (e) {
-					console.warn('Error removing preview graphic in pointer-move:', e);
-				}
-			}
-
-			// Create preview line
 			const polyline = new Polyline({
 				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
 				[mapPoint.x, mapPoint.y]]],
 				spatialReference: view.spatialReference
 			});
 
-			const previewSymbol = (this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol).clone();
-			// Make preview slightly transparent
-			if (previewSymbol.color) {
-				previewSymbol.color.a = 0.6;
+			if (this._segmentPreviewGraphic) {
+				this._segmentPreviewGraphic.geometry = polyline;
+				if (!this.drawLayer.graphics.includes(this._segmentPreviewGraphic)) {
+					this.drawLayer.add(this._segmentPreviewGraphic);
+				}
+			} else {
+				const previewSymbol = (this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol).clone();
+				if (previewSymbol.color) {
+					previewSymbol.color.a = 0.6;
+				}
+
+				this._segmentPreviewGraphic = new Graphic({
+					geometry: polyline,
+					symbol: previewSymbol,
+					attributes: {
+						uniqueId: `segment_preview_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+						isPreview: true,
+						hideFromList: true,
+						drawMode: 'segment'
+					},
+					visible: true
+				});
+
+				this.drawLayer.add(this._segmentPreviewGraphic);
+				this.setState({ segmentPreviewGraphic: this._segmentPreviewGraphic });
 			}
 
-			const previewGraphic = new Graphic({
-				geometry: polyline,
-				symbol: previewSymbol,
-				attributes: { isPreview: true, hideFromList: true }
-			});
-
-			this.drawLayer.add(previewGraphic);
-			this.setState({ segmentPreviewGraphic: previewGraphic });
+			const measureEnabled = this.measureRef?.current?.isMeasurementEnabled?.() || this.state.measurementCheckboxOn;
+			if (measureEnabled) {
+				try {
+					this.measureRef?.current?.updateLiveMeasurementsForGraphic?.(this._segmentPreviewGraphic);
+				} catch (error) {
+					console.warn('Error updating live measurement for segment preview:', error);
+				}
+			}
 		});
 
 		// Pointer up: finalize the line segment
@@ -2939,28 +2949,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			const mapPoint = view.toMap({ x: evt.x, y: evt.y });
 			if (!mapPoint) return;
 
-			// Remove preview graphic with error handling - capture reference before async operations
-			const previewToRemove = this.state.segmentPreviewGraphic;
-			if (previewToRemove) {
-				try {
-					if (this.drawLayer.graphics.includes(previewToRemove)) {
-						this.drawLayer.remove(previewToRemove);
-					}
-				} catch (e) {
-					console.warn('Error removing preview graphic in pointer-up:', e);
-				}
-				// Immediately clear state reference to prevent race conditions
-				this.setState({ segmentPreviewGraphic: null });
-			}
-
-			// Create final line segment
 			const polyline = new Polyline({
 				paths: [[[this.state.segmentDragStart.x, this.state.segmentDragStart.y],
 				[mapPoint.x, mapPoint.y]]],
 				spatialReference: view.spatialReference
 			});
 
-			// Get the current symbol (with arrows if enabled)
 			let finalSymbol = this.sketchViewModel.polylineSymbol as __esri.SimpleLineSymbol;
 			if (this.state.arrowEnabled && finalSymbol?.type === 'simple-line') {
 				try {
@@ -2974,21 +2968,36 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				}
 			}
 
-			const lineGraphic = new Graphic({
-				geometry: polyline,
-				symbol: finalSymbol.clone(),
-				attributes: {
-					uniqueId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-					isDrawing: true,
-					hideFromList: false,
-					drawMode: 'segment',
-					createdDate: Date.now(),
-					name: `segment ${this.drawLayer.graphics.length + 1}`
-				},
-				visible: true
-			});
+			const lineGraphic = this._segmentPreviewGraphic || new Graphic({ visible: true });
+			this._segmentPreviewGraphic = null;
 
-			this.drawLayer.add(lineGraphic);
+			lineGraphic.geometry = polyline;
+			lineGraphic.symbol = finalSymbol.clone();
+			lineGraphic.visible = true;
+			lineGraphic.attributes = {
+				uniqueId: lineGraphic.attributes?.uniqueId?.startsWith('segment_preview_')
+					? lineGraphic.attributes.uniqueId.replace('segment_preview_', 'g_')
+					: lineGraphic.attributes?.uniqueId || ('g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)),
+				isDrawing: true,
+				hideFromList: false,
+				drawMode: 'segment',
+				createdDate: Date.now(),
+				name: 'segment'
+			};
+
+			if (!this.drawLayer.graphics.includes(lineGraphic)) {
+				this.drawLayer.add(lineGraphic);
+			}
+
+			const mainDrawings = this.drawLayer.graphics.toArray().filter((g: any) =>
+				g?.attributes?.isDrawing === true &&
+				g?.attributes?.hideFromList !== true &&
+				g?.attributes?.isMeasurementLabel !== true &&
+				g?.attributes?.isPreview !== true &&
+				g?.attributes?.isBuffer !== true &&
+				g?.attributes?.isBufferDrawing !== true
+			);
+			lineGraphic.attributes.name = 'segment ' + Math.max(1, mainDrawings.indexOf(lineGraphic) + 1);
 
 			// Record undo operation for segment drawing
 			if (!this.undoManager.isPerformingUndoRedo()) {
@@ -3027,15 +3036,46 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		});
 	}
 
-	cleanupSegmentDragHandlers = () => {
-		// Remove preview graphic if exists with improved error handling
-		if (this.state?.segmentPreviewGraphic && this.drawLayer) {
-			try {
-				if (this.drawLayer.graphics.includes(this.state.segmentPreviewGraphic)) {
-					this.drawLayer.remove(this.state.segmentPreviewGraphic);
-				}
-			} catch (e) { /* no-op */ }
+	private removeSegmentPreviewGraphic = (graphic?: __esri.Graphic | null) => {
+		const preview = graphic || this._segmentPreviewGraphic || this.state?.segmentPreviewGraphic;
+		if (!preview || !this.drawLayer) return;
+		if (preview.attributes?.isPreview !== true) return;
+
+		try {
+			const measureGraphic = (preview as any).measure?.graphic;
+			if (measureGraphic && this.drawLayer.graphics.includes(measureGraphic)) {
+				this.drawLayer.remove(measureGraphic);
+			}
+		} catch (e) { /* no-op */ }
+
+		try {
+			const segmentLabels = (preview as any).attributes?.relatedSegmentLabels;
+			if (Array.isArray(segmentLabels)) {
+				segmentLabels.forEach((label: __esri.Graphic) => {
+					try {
+						if (label && this.drawLayer.graphics.includes(label)) {
+							this.drawLayer.remove(label);
+						}
+					} catch (e) { /* no-op */ }
+				});
+			}
+		} catch (e) { /* no-op */ }
+
+		try {
+			if (this.drawLayer.graphics.includes(preview)) {
+				this.drawLayer.remove(preview);
+			}
+		} catch (e) { /* no-op */ }
+
+		if (this._segmentPreviewGraphic === preview) {
+			this._segmentPreviewGraphic = null;
 		}
+		if (this.state?.segmentPreviewGraphic === preview) {
+			this.setState({ segmentPreviewGraphic: null });
+		}
+	}
+	cleanupSegmentDragHandlers = () => {
+		this.removeSegmentPreviewGraphic();
 
 		// Defensive cleanup: remove any orphaned preview graphics from the layer
 		if (this.drawLayer?.graphics) {
@@ -3045,9 +3085,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				).toArray();
 
 				previewGraphics.forEach((g: __esri.Graphic) => {
-					try {
-						this.drawLayer.remove(g);
-					} catch (e) { /* no-op */ }
+					this.removeSegmentPreviewGraphic(g);
 				});
 			} catch (e) { /* no-op */ }
 		}
@@ -3343,15 +3381,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	 */
 	cleanupPreviewGraphics = () => {
 		try {
-			// Clean up state-tracked preview graphic
-			if (this.state?.segmentPreviewGraphic) {
-				try {
-					if (this.drawLayer?.graphics.includes(this.state.segmentPreviewGraphic)) {
-						this.drawLayer.remove(this.state.segmentPreviewGraphic);
-					}
-				} catch (e) { /* no-op */ }
-				this.setState({ segmentPreviewGraphic: null });
-			}
+			this.removeSegmentPreviewGraphic();
 
 			// Defensive cleanup: remove any graphics with isPreview attribute
 			// This catches orphaned preview graphics that may have been missed
@@ -3362,7 +3392,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 				previewGraphics.forEach((g: __esri.Graphic) => {
 					try {
-						this.drawLayer.remove(g);
+						this.removeSegmentPreviewGraphic(g);
 					} catch (e) {
 						console.warn('Error removing orphaned preview graphic:', e);
 					}
@@ -3696,7 +3726,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	this.updateActiveBtnIcons();
   }
 
-	setDrawToolBtnState = (toolBtn: 'point' | 'polyline' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '') => {
+	setDrawToolBtnState = (toolBtn: 'point' | 'polyline' | 'segment' | 'freepolyline' | 'extent' | 'polygon' | 'circle' | 'freepolygon' | 'text' | '' | null) => {
+		if (toolBtn === null) toolBtn = '';
 		// ENHANCED: Clean measurement editing coordination before drawing tool activation
 		if (toolBtn !== '' && this.measureRef?.current?.isEditingMeasurements?.()) {
 			//console.log('Drawing tool activating - cleaning up measurement editing');
