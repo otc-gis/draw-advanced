@@ -82,6 +82,7 @@ interface States {
 	canUndo: boolean;
 	canRedo: boolean;
 	textSymPreviewText: string;
+	textInputValue: string;
 	fontColor: string;
 	fontSize: string;
 	fontHaloSize: number;
@@ -269,6 +270,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	private _segmentPointerUpHandle: __esri.Handle = null;
 	private _segmentDragHandle: __esri.Handle = null;
 	private _segmentPreviewGraphic: __esri.Graphic = null;
+	private _textToolExitRequested = false;
+	private _textPlacementRestartTimer: any = null;
 	private _positionWatchers: { [key: string]: __esri.WatchHandle } = {};
 	private handleTabChange = (nextTab: 'draw' | 'mydrawings') => {
 		if (nextTab === 'mydrawings') {
@@ -1094,6 +1097,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			canRedo: false,
 			showTextPreview: false,
 			textSymPreviewText: 'Text',
+			textInputValue: '',
 			fontColor: 'rgba(0,0,0,1)',
 			fontSize: `${new TextSymbol().font.size ?? 12}`, // FONT SIZE
 			fontHaloSize: 1,
@@ -1170,6 +1174,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		// Add global ESC key listener as fallback for Case 1 & Case 2
 		this.handleGlobalKeyDown = (event) => {
 			if (event.key === 'Escape' || event.key === 'Esc') {
+				this._textToolExitRequested = this.state.textBtnActive;
 				// Deactivate any active drawing tool when ESC is pressed
 				this.setDrawToolBtnState('');
 			}
@@ -1609,6 +1614,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				try {
 					view.on('key-down', (event) => {
 						if (event.key === 'Escape' || event.key === 'Esc') {
+							this._textToolExitRequested = this.state.textBtnActive;
 							// Force deactivate any active drawing tool when ESC is pressed
 							this.setDrawToolBtnState('');
 						}
@@ -1968,6 +1974,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 	}
 
 	private clearSelectionOverlaysInDrawLayer = () => {
+		this._selectionEpoch++;
 		if (!this.drawLayer) return;
 		try {
 			this.drawLayer.graphics.toArray().forEach(g => {
@@ -2332,6 +2339,68 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		alert(message);
 	}
 
+	private getEffectiveTextValue = () => {
+		const draftText = this.state.textInputValue || '';
+		if (draftText.length > 0) return draftText;
+
+		const previewText = this.state.textSymPreviewText || '';
+		if (previewText.length > 0) return previewText;
+
+		const symbolText = this.state.currentTextSymbol?.text || '';
+		return symbolText.length > 0 ? symbolText : 'Text';
+	}
+
+	private getTextSymbolForPlacement = () => {
+		const symbol = this.state.currentTextSymbol?.clone?.() || new TextSymbol({
+			verticalAlignment: 'middle',
+			font: { family: 'Arial', size: 12 },
+			text: 'Text'
+		});
+		symbol.text = this.getEffectiveTextValue();
+		return symbol;
+	}
+
+	private clearTextPlacementRestartTimer = () => {
+		if (this._textPlacementRestartTimer) {
+			clearTimeout(this._textPlacementRestartTimer);
+			this._textPlacementRestartTimer = null;
+		}
+	}
+
+
+	private startNextTextPlacement = (delay = 50) => {
+		this.clearTextPlacementRestartTimer();
+		this._textPlacementRestartTimer = setTimeout(() => {
+			this._textPlacementRestartTimer = null;
+			if (!this.sketchViewModel || !this.sketchViewModel.view || !this.state.textBtnActive || this.state.currentTool !== 'text') return;
+			try {
+				this.sketchViewModel.create('point');
+			} catch (error) {
+				console.warn('Error starting new text placement:', error);
+			}
+		}, delay);
+	}
+
+	private finishTextQuickEdit = (restartPlacement: boolean) => {
+		this.clearSelectionOverlaysInDrawLayer();
+		this.setState({
+			textPreviewisOpen: false,
+			textInputValue: '',
+			textHasChanged: false,
+			selectedGraphicIndex: null,
+			selectedGraphics: new Set(),
+			graphics: null,
+			clearBtnTitle: this.nls('drawClear'),
+			rotationMode: false
+		});
+
+		if (restartPlacement) {
+			this.startNextTextPlacement();
+		} else {
+			this.clearTextPlacementRestartTimer();
+		}
+	}
+
 	svmGraCreate = async (evt) => {
 		try {
 			// Basic validation
@@ -2403,7 +2472,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			// ---- 4) If text tool, ensure the text symbol is applied now ----
 			if (this.state.currentTool === 'text') {
 				try {
-					g.symbol = this.state.currentTextSymbol.clone();
+					g.symbol = this.getTextSymbolForPlacement();
 				} catch (e) {
 					console.warn('Failed to apply currentTextSymbol:', e);
 				}
@@ -2427,7 +2496,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						if (idx >= 0) {
 							this.handleDrawingSelect(g, idx);
 							// Open the text popper automatically
-							this.setState({ textPreviewisOpen: true });
+							this.setState({
+								textPreviewisOpen: true,
+								textInputValue: '',
+								textHasChanged: false
+							});
 						}
 					} catch (e) {
 						console.warn('Error auto-selecting text:', e);
@@ -2500,8 +2573,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						this.sketchViewModel.create('circle');
 						break;
 					case 'text':
-						// already applied text symbol above; start a new one
-						this.sketchViewModel.create('point');
+						// Quick text opens an editor after placement. The next point starts after the edit is accepted.
 						break;
 					default:
 						break;
@@ -2724,28 +2796,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					}
 				}
 			} else if (evt.state === 'complete') {
-				// When editing is complete, reset states and clear selection overlays
-				this.setState({
-					graphics: null,
-					clearBtnTitle: this.nls('drawClear'),
-					rotationMode: false
-				});
+				const completedTextGraphic = evt.graphics?.some((graphic: Graphic) =>
+					graphic.geometry?.type === 'point' && graphic.symbol?.type === 'text'
+				);
 
-				// Clear all selection overlays (orange boxes)
-				try {
-					if (this.drawLayer) {
-						this.drawLayer.graphics.toArray().forEach((g: any) => {
-							if (g._selectionOverlay) {
-								try {
-									this.drawLayer.remove(g._selectionOverlay);
-								} catch { }
-								g._selectionOverlay = null;
-							}
-						});
-					}
-				} catch (e) {
-					console.warn('Error clearing selection overlays on update complete:', e);
-				}
+				// When editing is complete, reset states and clear selection overlays
+				this.finishTextQuickEdit(this.state.textBtnActive && !!completedTextGraphic && !this._textToolExitRequested);
 
 				// ADDITION: Ensure arrows are preserved after editing completion
 				if (evt.graphics && evt.graphics.length > 0) {
@@ -2773,47 +2829,54 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					}
 				}
 			} else if (evt.state === 'cancel') {
-				// When editing is cancelled, reset all drawing tool states
-				this.setState({
-					graphics: null,
-					clearBtnTitle: this.nls('drawClear'),
-					rotationMode: false,
-					pointBtnActive: false,
-					lineBtnActive: false,
-					segmentBtnActive: false,
-					flineBtnActive: false,
-					rectBtnActive: false,
-					polygonBtnActive: false,
-					fpolygonBtnActive: false,
-					circleBtnActive: false,
-					textBtnActive: false,
-					currentTool: '',
-					showSymPreview: false,
-					showTextPreview: false,
-					currentSymbol: null,
-					currentSymbolType: null,
-					currentTextSymbol: new TextSymbol({
-						verticalAlignment: 'middle',
-						font: { family: 'Arial', size: 12 }, // FONT SIZE
-						text: 'Text'
-					})
-				});
+				const keepTextToolActive = this.state.textBtnActive && this.state.currentTool === 'text' && !this._textToolExitRequested;
 
-				// Clear all selection overlays (orange boxes)
-				try {
-					if (this.drawLayer) {
-						this.drawLayer.graphics.toArray().forEach((g: any) => {
-							if (g._selectionOverlay) {
-								try {
-									this.drawLayer.remove(g._selectionOverlay);
-								} catch { }
-								g._selectionOverlay = null;
-							}
-						});
-					}
-				} catch (e) {
-					console.warn('Error clearing selection overlays on update cancel:', e);
+				this.clearSelectionOverlaysInDrawLayer();
+
+				if (keepTextToolActive) {
+					this.setState({
+						graphics: null,
+						clearBtnTitle: this.nls('drawClear'),
+						rotationMode: false,
+						textPreviewisOpen: false,
+						textInputValue: '',
+						textHasChanged: false,
+						selectedGraphicIndex: null,
+						selectedGraphics: new Set(),
+						showTextPreview: true,
+						currentSymbol: this.sketchViewModel.pointSymbol,
+						currentSymbolType: JimuSymbolType.Point
+					});
+					this.startNextTextPlacement();
+				} else {
+					this.clearTextPlacementRestartTimer();
+					this.setState({
+						graphics: null,
+						clearBtnTitle: this.nls('drawClear'),
+						rotationMode: false,
+						pointBtnActive: false,
+						lineBtnActive: false,
+						segmentBtnActive: false,
+						flineBtnActive: false,
+						rectBtnActive: false,
+						polygonBtnActive: false,
+						fpolygonBtnActive: false,
+						circleBtnActive: false,
+						textBtnActive: false,
+						currentTool: '',
+						showSymPreview: false,
+						showTextPreview: false,
+						currentSymbol: null,
+						currentSymbolType: null,
+						textPreviewisOpen: false,
+						textInputValue: '',
+						textHasChanged: false,
+						selectedGraphicIndex: null,
+						selectedGraphics: new Set()
+					});
 				}
+
+				this._textToolExitRequested = false;
 			}
 		} catch (error) {
 			console.error('Error in svmGraUpdate:', error);
@@ -3447,69 +3510,36 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
   TextOnChange = (evt) => {
 	let value = evt.currentTarget.value;
+	this.setState({ textInputValue: value, textHasChanged: value.length > 0 });
+
+	if (value.length === 0) {
+	  return;
+	}
+
 	let ts: TextSymbol = this.state.currentTextSymbol;
 	ts.text = value;
 	this.setState({
 	  textSymPreviewText: value,
-	  currentTextSymbol: ts,
-	  textHasChanged: true
+	  currentTextSymbol: ts
 	}, ()=>{this.updateSelectedTextGras()});
   }
 
   handleGlobalKeyDown: (event: KeyboardEvent) => void;
 
   handleTextPopperEnterKey = (evt) => {
-	// Check if Enter key was pressed
-	if (evt.key === 'Enter') {
-		evt.preventDefault();
+	if (evt.key !== 'Enter') return;
 
-		// 1. Clear selection overlays (orange rectangle) from all graphics
-		try {
-			if (this.drawLayer) {
-				this.drawLayer.graphics.toArray().forEach((g: any) => {
-					if (g && g._selectionOverlay) {
-						try {
-							if (g._selectionOverlay.layer === this.drawLayer) {
-								this.drawLayer.remove(g._selectionOverlay);
-							}
-						} catch { }
-						g._selectionOverlay = null;
-					}
-				});
-			}
-		} catch (e) {
-			console.warn('Error clearing selection overlays:', e);
+	evt.preventDefault();
+	evt.stopPropagation?.();
+	this._textToolExitRequested = false;
+	this.finishTextQuickEdit(this.state.textBtnActive);
+
+	try {
+		if (this.sketchViewModel) {
+			this.sketchViewModel.cancel();
 		}
-
-		// 2. Close the text popper and clear selection state
-		this.setState({
-			textPreviewisOpen: false,
-			selectedGraphicIndex: null,
-			selectedGraphics: new Set()
-		});
-
-		// 3. Cancel any active sketch update operation
-		try {
-			if (this.sketchViewModel) {
-				this.sketchViewModel.cancel();
-			}
-		} catch (error) {
-			console.warn('Error canceling sketch operation:', error);
-		}
-
-		// 4. Start a new text placement (keep text tool active for continuous placement)
-		try {
-			if (this.sketchViewModel && this.state.textBtnActive) {
-				// Small delay to ensure cancel completes before starting new creation
-				setTimeout(() => {
-					if (this.sketchViewModel && this.state.textBtnActive) {
-						this.sketchViewModel.create('point');
-					}
-				}, 50);
-			}
-		} catch (error) {
-			console.warn('Error starting new text placement:', error);
-		}
+	} catch (error) {
+		console.warn('Error canceling sketch operation:', error);
 	}
   }
 
@@ -3654,23 +3684,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		if (this.state.graphics && this.state.graphics.length > 0) {
 			this.state.graphics.forEach((gra: Graphic) => {
 				if (gra.geometry.type === 'point' && gra.symbol.type === 'text') {
-					// Skip updating if this is a measurement label
 					if (gra.attributes?.isMeasurementLabel) {
-						return; // Don't modify measurement labels' text symbol
+						return;
 					}
 
-					// Apply the current text symbol for non-measurement labels
-					gra.symbol = this.state.currentTextSymbol;
-
-					// Clone the graphic to ensure we don't modify the original directly
-					const uGra = gra.clone();
-
-					// Remove and re-add the updated graphic to reflect changes
-					this.drawLayer.remove(gra);
-					this.drawLayer.add(uGra);
-
-					// Update the sketch view model with the new graphic
-					this.sketchViewModel.update(uGra);
+					gra.symbol = this.state.currentTextSymbol.clone();
 				}
 			});
 		}
@@ -3748,7 +3766,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			this.state.polygonBtnActive || this.state.fpolygonBtnActive ||
 			this.state.circleBtnActive || this.state.textBtnActive;
 
-		const willBeInDrawingMode = toolBtn !== '';
 
 		// FIXED: Check if clicking the same active button to toggle it off
 		const isTogglingOff = (
@@ -3768,8 +3785,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			toolBtn = '';
 		}
 
+		const finalWillBeInDrawingMode = toolBtn !== '';
+		this._textToolExitRequested = this.state.textBtnActive && toolBtn !== 'text';
+		if (this._textToolExitRequested) {
+			this.clearTextPlacementRestartTimer();
+		}
+
 		// FIX: Clear selection overlays when exiting ANY drawing tool mode
-		if (wasInDrawingMode && !willBeInDrawingMode) {
+		if (wasInDrawingMode && !finalWillBeInDrawingMode) {
 			this.clearSelectionOverlaysInDrawLayer();
 		}
 
@@ -3789,7 +3812,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			fpolygonBtnActive: false,
 			circleBtnActive: false,
 			textBtnActive: false,
-			currentTool: toolBtn
+			currentTool: toolBtn,
+			textPreviewisOpen: toolBtn === 'text' ? this.state.textPreviewisOpen : false,
+			textInputValue: '',
+			textHasChanged: false
 		};
 
 		try {
@@ -3917,25 +3943,24 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					cState.circleBtnActive = true;
 					break;
 
-				case 'text':
+				case 'text': {
+					const textSymbol = this.getTextSymbolForPlacement();
+					cState.currentTextSymbol = textSymbol;
+					cState.textSymPreviewText = textSymbol.text;
 					cState.currentSymbol = this.sketchViewModel.pointSymbol;
 					cState.currentSymbolType = JimuSymbolType.Point;
+					this._textToolExitRequested = false;
 					this.sketchViewModel.create("point");
 					cState.textBtnActive = true;
 					break;
+				}
 
 				default:
-					// Exiting all drawing tools - cancel is already called above
-					// Clear symbol-related state when exiting drawing mode
+					// Exiting all drawing tools - cancel is already called above. Preserve last text for preview reuse.
 					cState.showSymPreview = false;
 					cState.showTextPreview = false;
 					cState.currentSymbol = null;
 					cState.currentSymbolType = null;
-					cState.currentTextSymbol = new TextSymbol({
-						verticalAlignment: 'middle',
-						font: { family: 'Arial', size: 12 }, // FONT SIZE
-						text: 'Text'
-					});
 					break;
 			}
 		} catch (error) {
@@ -3956,11 +3981,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				showTextPreview: false,
 				currentSymbol: null,
 				currentSymbolType: null,
-				currentTextSymbol: new TextSymbol({
-					verticalAlignment: 'middle',
-					font: { family: 'Arial', size: 12 }, // FONT SIZE
-					text: 'Text'
-				})
+				textPreviewisOpen: false,
+				textInputValue: '',
+				textHasChanged: false
 			};
 		}
 
@@ -3972,7 +3995,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 			if (!isWidgetControlled && view && this.originalPopupEnabled !== null) {
 				// Restore popups when exiting drawing mode if not controlled by widget state
-				if (wasInDrawingMode && !willBeInDrawingMode && !view.popupEnabled && this.originalPopupEnabled) {
+				if (wasInDrawingMode && !finalWillBeInDrawingMode && !view.popupEnabled && this.originalPopupEnabled) {
 					view.popupEnabled = this.originalPopupEnabled;
 					//console.log('Restored popup state (uncontrolled widget, exiting drawing):', this.originalPopupEnabled);
 
@@ -4004,7 +4027,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 					});
 				}
 				// Disable popups when entering drawing mode
-				else if (!wasInDrawingMode && willBeInDrawingMode && view.popupEnabled) {
+				else if (!wasInDrawingMode && finalWillBeInDrawingMode && view.popupEnabled) {
 					// Store original state if not already stored
 					if (this.originalPopupEnabled === null) {
 						this.originalPopupEnabled = view.popupEnabled;
@@ -4090,8 +4113,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			});
 		}, 200);
 
-		// Toggle the text preview popper state
-		this.setState({ textPreviewisOpen: !this.state.textPreviewisOpen });
+		// Toggle the text preview popper state. The input is always a fresh draft.
+		this.setState({
+			textPreviewisOpen: !this.state.textPreviewisOpen,
+			textInputValue: '',
+			textHasChanged: false
+		});
 	}
 
   updateSymbolOpacity = (value) => {
@@ -4222,7 +4249,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 			vAlignBaseBtnActive, vAlignBotBtnActive, vAlignMidBtnActive, vAlignTopBtnActive,
 			textPreviewHeight, hAlignLeftBtnActive, hAlignCenterBtnActive, hAlignRightBtnActive,
 			fsBoldBtnActive, fsItalicBtnActive, fsUnderlineBtnActive, currentSymbolType, textPreviewisOpen,
-			fontOpacity, fontHaloOpacity, textHasChanged
+			fontOpacity, fontHaloOpacity
 		} = this.state;
 
 		const isDrawingActive = pointBtnActive || lineBtnActive || segmentBtnActive || flineBtnActive ||
@@ -4560,7 +4587,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 									onChange={e => this.TextOnChange(e)}
 									onKeyDown={e => this.handleTextPopperEnterKey(e)}
 									placeholder='Your Text Here'
-									value={this.state.textHasChanged ? this.state.textSymPreviewText : ''}
+									value={this.state.textInputValue}
 									style={{ fontFamily: this.state.currentTextSymbol.font.family }}
 								/>
 							</div>
@@ -4851,7 +4878,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		const {
 			fontColor, fontSize, fontHalo, fontRotation, fontWeight, fontStyle, fontDecoration,
 			fontHaloColor, fontHaloEnabled, fontHaloSize, textSymPreviewText, textPreviewHeight,
-			currentSymbol, currentSymbolType, fontOpacity, fontHaloOpacity, textHasChanged,
+			currentSymbol, currentSymbolType, fontOpacity, fontHaloOpacity,
 			undoBtnActive, redoBtnActive, clearBtnActive, clearBtnTitle, canUndo, canRedo,
 			showSymPreview, showTextPreview, textPreviewisOpen, drawGLLengthcheck, rotationMode,
 			pointBtnActive, lineBtnActive, segmentBtnActive, flineBtnActive, rectBtnActive, polygonBtnActive,
