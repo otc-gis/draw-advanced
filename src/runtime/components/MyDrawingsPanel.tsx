@@ -6488,6 +6488,7 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
 
     // MyDrawingsPanel.tsx — REPLACE the whole method with this version
     performDeleteGraphic = (index: number) => {
+        this.props.onClearSelectionOverlays?.();
         //console.log(`🗑️ Starting deletion of graphic at index ${index}`);
 
         // ✅ Capture original measurement state (proxy = any measurement labels present)
@@ -6583,6 +6584,8 @@ export class MyDrawingsPanel extends React.PureComponent<MyDrawingsPanelProps, M
         const { drawings, selectedGraphics } = this.state;
 
         if (selectedGraphics.size === 0) return;
+
+        this.props.onClearSelectionOverlays?.();
 
         //console.log(`🗑️ Starting deletion of ${selectedGraphics.size} selected graphics`);
 

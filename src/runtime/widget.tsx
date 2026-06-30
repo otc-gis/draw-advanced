@@ -953,6 +953,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		if (!this.drawLayer) return;
 		try {
 			this.drawLayer.graphics.toArray().forEach((g: any) => {
+				if (g && g.attributes?.isSelectionOverlay) {
+					try { this.drawLayer.remove(g); } catch { }
+					return;
+				}
 				if (g && g._selectionOverlay) {
 					try {
 						if (g._selectionOverlay.layer === this.drawLayer) {
@@ -1668,6 +1672,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				if (!this.drawLayer) return;
 				try {
 					this.drawLayer.graphics.toArray().forEach((g: any) => {
+						if (g && g.attributes?.isSelectionOverlay) {
+							try { this.drawLayer.remove(g); } catch { }
+							return;
+						}
 						if (g && g._selectionOverlay) {
 							try {
 								if (g._selectionOverlay.layer === this.drawLayer) {
@@ -1979,6 +1987,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 		try {
 			this.drawLayer.graphics.toArray().forEach(g => {
 				const ext: any = g;
+				if (ext?.attributes?.isSelectionOverlay) {
+					try { this.drawLayer.remove(ext); } catch { }
+					return;
+				}
 				if (ext._selectionOverlay) {
 					try { this.drawLayer.remove(ext._selectionOverlay); } catch { }
 					ext._selectionOverlay = null;
@@ -3262,12 +3274,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 
 		try {
 			if (this.state.graphics && this.state.graphics.length) {
+				const selectedGraphics = this.state.graphics.slice();
+				this.clearSelectionOverlaysInDrawLayer();
+
 				// Record batch remove operation for undo BEFORE removing
 				try {
 					if (!this.undoManager.isPerformingUndoRedo()) {
 						this.undoManager.recordBatchRemove(
-							this.state.graphics,
-							`Remove ${this.state.graphics.length} selected drawing(s)`
+							selectedGraphics,
+							`Remove ${selectedGraphics.length} selected drawing(s)`
 						);
 					}
 				} catch (e) {
@@ -3275,7 +3290,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				}
 
 				// Remove any associated measurements, buffers, and attached buffers before deleting the drawing
-				this.state.graphics.forEach((gra: Graphic) => {
+				selectedGraphics.forEach((gra: Graphic) => {
 					try {
 						const extendedGraphic = gra as any; // Type assertion for extended properties
 
@@ -3323,6 +3338,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 				} catch (error) {
 					console.error('Error deleting selected graphics:', error);
 				}
+
+				this.clearSelectionOverlaysInDrawLayer();
+				document.querySelectorAll('.drawing-item').forEach(item => item.classList.remove('selected-drawing'));
+				this.setState({
+					graphics: null,
+					clearBtnTitle: this.nls('drawClear'),
+					selectedGraphicIndex: null,
+					selectedGraphics: new Set(),
+					textPreviewisOpen: false,
+					textInputValue: '',
+					textHasChanged: false,
+					showTextPreview: this.state.textBtnActive,
+					rotationMode: false,
+					canUndo: this.undoManager.canUndo(),
+					canRedo: this.undoManager.canRedo()
+				});
 				return;
 			}
 
