@@ -777,6 +777,53 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
     }
   };
 
+  // Live SketchViewModel graphics render in the active draw tool's internal
+  // layer, above drawLayer. Use that same layer for temporary labels so they
+  // render above the active feature, then remove them before finalizing.
+  const getLiveMeasurementLayer = (graphic: ExtendedGraphic): any => {
+    const activeToolLayer = (sketchViewModel as any)?.activeComponent
+      ?.internalGraphicsLayer;
+    const fallbackInternalLayer = (sketchViewModel as any)?._internalGraphicsLayer;
+    const isSketchDrawing =
+      sketchViewModel?.state === "active" && !graphic?.attributes?.isPreview;
+
+    if (
+      isSketchDrawing &&
+      activeToolLayer &&
+      typeof activeToolLayer.add === "function" &&
+      activeToolLayer.graphics
+    ) {
+      return activeToolLayer;
+    }
+
+    if (
+      isSketchDrawing &&
+      fallbackInternalLayer &&
+      typeof fallbackInternalLayer.add === "function" &&
+      fallbackInternalLayer.graphics
+    ) {
+      return fallbackInternalLayer;
+    }
+
+    return drawLayer;
+  };
+
+  const removeGraphicFromOwningLayer = (graphic: any) => {
+    if (!graphic) return false;
+
+    try {
+      const layer = graphic.layer;
+      if (layer?.graphics?.includes?.(graphic) && typeof layer.remove === "function") {
+        layer.remove(graphic);
+        return true;
+      }
+    } catch (error) {
+      console.warn("Error removing graphic from its owning layer:", error);
+    }
+
+    return safeLayerRemove(graphic);
+  };
+
   // Safe containment check with fallbacks
   const safeLayerContains = (graphic) => {
     if (!drawLayer || !graphic) return false;
@@ -2061,20 +2108,27 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
 
   // Function to ensure label visibility
   const ensureLabelVisibility = (labelGraphic: ExtendedGraphic) => {
-    if (!labelGraphic || !drawLayer) return;
+    const labelLayer: any = labelGraphic?.layer || drawLayer;
+    if (!labelGraphic || !labelLayer) return;
 
     try {
       // Force the label to be visible
       labelGraphic.visible = true;
 
-      // Reorder the label to ensure it's on top
-      if (drawLayer.graphics.includes(labelGraphic)) {
-        drawLayer.remove(labelGraphic);
-        drawLayer.add(labelGraphic);
-      }
+      const bringToFront = () => {
+        if (!labelLayer.graphics?.includes?.(labelGraphic)) return;
+        labelLayer.remove(labelGraphic);
+        labelLayer.add(labelGraphic);
+      };
+
+      // SketchViewModel can add its active graphic after the event callback.
+      // Reorder now and on the next frame so labels stay above active drawings.
+      bringToFront();
+      requestAnimationFrame(bringToFront);
 
       // Force a refresh after a brief delay
       setTimeout(() => {
+        bringToFront();
         forceMapRefresh();
       }, 100);
     } catch (error) {
@@ -2435,8 +2489,8 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
     if (graphic.measure?.graphic) {
       try {
         const mg = graphic.measure.graphic;
-        if (mg && isMeasurementOnlyGraphic(mg) && safeLayerContains(mg))
-          safeLayerRemove(mg);
+        if (mg && isMeasurementOnlyGraphic(mg))
+          removeGraphicFromOwningLayer(mg);
       } catch (e) {
         console.warn("Failed to remove measurement label:", e);
       } finally {
@@ -2450,7 +2504,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
         graphic.attributes.relatedSegmentLabels.forEach((seg) => {
           if (seg && isMeasurementOnlyGraphic(seg)) {
             try {
-              if (safeLayerContains(seg)) safeLayerRemove(seg);
+              removeGraphicFromOwningLayer(seg);
             } catch (ee) {
               console.warn("Failed to remove a segment label:", ee);
             }
@@ -3495,6 +3549,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
           labelPoint,
         );
         existingMeasureGraphic.geometry = finalLabelPoint;
+        ensureLabelVisibility(existingMeasureGraphic);
       } catch (error) {
         console.error("Error updating existing measurement:", error);
         return false;
@@ -3553,10 +3608,12 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
           },
         }) as ExtendedGraphic;
 
-        // Add to layer
-        if (drawLayer && typeof drawLayer.add === "function") {
+        // Put the live label in the active draw tool layer so it is above the
+        // SketchViewModel feature currently being created.
+        const liveMeasurementLayer = getLiveMeasurementLayer(graphic);
+        if (liveMeasurementLayer && typeof liveMeasurementLayer.add === "function") {
           labelGraphic.visible = true;
-          drawLayer.add(labelGraphic);
+          liveMeasurementLayer.add(labelGraphic);
 
           //associate label graphic with drawing
           labelGraphic.measureParent = graphic;
@@ -3565,6 +3622,7 @@ const Measure = forwardRef<MeasureRef, MeasureProps>((props, ref) => {
             lengthUnit: distanceUnit.unit,
             areaUnit: areaUnit.unit,
           };
+          ensureLabelVisibility(labelGraphic);
         }
       } catch (addErr) {
         console.error("Failed to add measurement label:", addErr);
