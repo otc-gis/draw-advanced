@@ -8,10 +8,11 @@ import Collection from 'esri/core/Collection';
 interface SnappingControlsProps {
     jimuMapView: JimuMapView;
     sketchViewModel: __esri.SketchViewModel;
+    snappingEnabledByDefault?: boolean;
 }
 
 export const SnappingControls = (props: SnappingControlsProps): JSX.Element => {
-    const [enabled, setEnabled] = React.useState(false);
+    const [enabled, setEnabled] = React.useState(props.snappingEnabledByDefault === true);
     const [snapSourcesCount, setSnapSourcesCount] = React.useState(0);
     const [error, setError] = React.useState<string | null>(null);
     const [isLoading, setIsLoading] = React.useState(false);

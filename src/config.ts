@@ -20,6 +20,7 @@ export interface Config {
     defaultArea: number
     defaultSymbolColor?: string
     measurementsEnabledByDefault?: boolean
+    snappingEnabledByDefault?: boolean
 }
 
 export enum DrawMode{

@@ -140,6 +140,13 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
         })
     }
 
+    handleSnappingEnabledByDefault = () => {
+        this.props.onSettingChange({
+            id: this.props.id,
+            config: this.props.config.set('snappingEnabledByDefault', !this.props.config.snappingEnabledByDefault)
+        })
+    }
+
     handleAddUnit = (newUnit: Unit, type: 'linear' | 'area') => {
         if (type === 'linear') {
             // Convert to mutable array, add item, then save
@@ -353,6 +360,12 @@ export default class Setting extends React.PureComponent<AllWidgetSettingProps<I
                                 Note: superscript numbers may not display correctly in this menu, but will work in application.
                                 {this.state.defaultAreaUnit !== null ? <></> : <Alert>Reset Default Area Units</Alert>}
                             </Label>
+                        </SettingRow>
+                        <SettingRow label='Snapping Settings' flow='wrap'>
+                            <div>
+                                <Checkbox checked={this.props.config.snappingEnabledByDefault === true} onChange={this.handleSnappingEnabledByDefault} />
+                                <span>Enable Snapping By Default</span>
+                            </div>
                         </SettingRow>
                         <SettingRow label='Stop Drawing On Close' flow='wrap'>
                             <div>

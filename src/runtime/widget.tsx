@@ -4444,6 +4444,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<IMConfig>
 						<SnappingControls
 							jimuMapView={this.state.currentJimuMapView}
 							sketchViewModel={this.sketchViewModel}
+							snappingEnabledByDefault={this.props.config.snappingEnabledByDefault}
 						/>
 
 					{/* Buffer Controls - Hidden for text tool */}

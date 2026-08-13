@@ -10,5 +10,6 @@
   "userAreas": [],
   "defaultArea": 0,
   "defaultSymbolColor": "#007ac2",
-  "measurementsEnabledByDefault": true
+  "measurementsEnabledByDefault": true,
+  "snappingEnabledByDefault": false
 }
