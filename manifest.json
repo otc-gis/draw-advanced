@@ -1,11 +1,12 @@
 {
   "name": "draw-advanced",
+  "label": "Advanced Drawing (Custom)",
   "type": "widget",
-  "version": "1.17.0",
-  "exbVersion": "1.17.0",
-  "author": "Robert Scheitlin, Jeffrey Thompson, Brian McLeer, Adrien Hoff, Mattias Ekström",
-  "description": "Widget used for drawing on the map",
-  "copyright": "2021",
+  "version": "1.0.0",
+  "exbVersion": "1.18.0",
+  "author": "Robert Scheitlin, Jeffrey Thompson, Brian McLeer, Adrien Hoff, Mattias Ekström, Allen Xu, Otter Tail County GIS Department",
+  "description": "Create and manage points, lines, polygons, text, and measurement graphics on a map.",
+  "copyright": "2026 Otter Tail County GIS Department",
   "license": "http://www.apache.org/licenses/LICENSE-2.0",
   "properties": {
   },

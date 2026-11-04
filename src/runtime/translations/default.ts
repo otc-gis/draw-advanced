@@ -1,5 +1,5 @@
 export default {
-  _widgetLabel: 'Draw',
+  _widgetLabel: 'Advanced Drawing (Custom)',
   drawPoint: 'Draw point',
   drawLine: 'Draw polyline',
   drawSegment: 'Draw line segment',
